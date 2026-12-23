@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  Bookmark,
   Download,
   Feather,
   Home,
@@ -19,6 +20,7 @@ import {
   revokeSession,
   saveSession,
 } from './api/oauth';
+import { BookmarksView } from './components/BookmarksView';
 import { BrandLogo } from './components/BrandLogo';
 import { ComposeModal } from './components/ComposeModal';
 import { FollowListView, type FollowListTab } from './components/FollowListView';
@@ -47,6 +49,7 @@ type ThemeMode = 'dark' | 'dim' | 'light';
 type Route =
   | { view: 'home' }
   | { view: 'notifications' }
+  | { view: 'bookmarks' }
   | { view: 'search'; query: string }
   | { view: 'profile'; account: Account }
   | { view: 'follows'; account: Account; tab: FollowListTab }
@@ -100,6 +103,13 @@ export function App() {
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifLoadingMore, setNotifLoadingMore] = useState(false);
   const [notifError, setNotifError] = useState<string | null>(null);
+
+  // Bookmarks state
+  const [bookmarks, setBookmarks] = useState<Status[]>([]);
+  const [bookmarksNextMaxId, setBookmarksNextMaxId] = useState<string | null>(null);
+  const [bookmarksLoading, setBookmarksLoading] = useState(false);
+  const [bookmarksLoadingMore, setBookmarksLoadingMore] = useState(false);
+  const [bookmarksError, setBookmarksError] = useState<string | null>(null);
 
   // Relationship cache by account ID
   const [relationships, setRelationships] = useState<Record<string, Relationship>>({});
@@ -512,6 +522,41 @@ export function App() {
     [client, showToast],
   );
 
+  const loadBookmarks = useCallback(async () => {
+    if (!client) return;
+    setBookmarksLoading(true);
+    setBookmarksError(null);
+    try {
+      const page = await client.getBookmarks(undefined, 20);
+      setBookmarks(page.items);
+      setBookmarksNextMaxId(page.nextMaxId);
+    } catch (err) {
+      setBookmarksError(
+        err instanceof Error ? err.message : 'Lesezeichen konnten nicht geladen werden.',
+      );
+    } finally {
+      setBookmarksLoading(false);
+    }
+  }, [client]);
+
+  const loadMoreBookmarks = useCallback(async () => {
+    if (!client || !bookmarksNextMaxId || bookmarksLoadingMore) return;
+    setBookmarksLoadingMore(true);
+    try {
+      const page = await client.getBookmarks(bookmarksNextMaxId, 20);
+      setBookmarks((prev) => {
+        const seen = new Set(prev.map((s) => s.id));
+        const fresh = page.items.filter((s) => !seen.has(s.id));
+        return [...prev, ...fresh];
+      });
+      setBookmarksNextMaxId(page.nextMaxId);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Fehler beim Nachladen');
+    } finally {
+      setBookmarksLoadingMore(false);
+    }
+  }, [client, bookmarksNextMaxId, bookmarksLoadingMore, showToast]);
+
   const handleToggleLike = useCallback(
     async (target: Status) => {
       if (!client) return;
@@ -523,6 +568,9 @@ export function App() {
       });
 
       setHomeStatuses((prev) =>
+        patchStatusInList(prev, target.id, (s) => applyPatch(s, !wasLiked, wasLiked ? -1 : 1)),
+      );
+      setBookmarks((prev) =>
         patchStatusInList(prev, target.id, (s) => applyPatch(s, !wasLiked, wasLiked ? -1 : 1)),
       );
       setNotifications((prev) =>
@@ -538,9 +586,13 @@ export function App() {
           ? await client.unfavouriteStatus(target.id)
           : await client.favouriteStatus(target.id);
         setHomeStatuses((prev) => patchStatusInList(prev, target.id, () => updated));
+        setBookmarks((prev) => patchStatusInList(prev, target.id, () => updated));
       } catch (err) {
         // Revert on error
         setHomeStatuses((prev) =>
+          patchStatusInList(prev, target.id, (s) => applyPatch(s, wasLiked, wasLiked ? 1 : -1)),
+        );
+        setBookmarks((prev) =>
           patchStatusInList(prev, target.id, (s) => applyPatch(s, wasLiked, wasLiked ? 1 : -1)),
         );
         showToast(err instanceof Error ? err.message : 'Like fehlgeschlagen');
@@ -564,6 +616,11 @@ export function App() {
           applyPatch(s, !wasBoosted, wasBoosted ? -1 : 1),
         ),
       );
+      setBookmarks((prev) =>
+        patchStatusInList(prev, target.id, (s) =>
+          applyPatch(s, !wasBoosted, wasBoosted ? -1 : 1),
+        ),
+      );
       setNotifications((prev) =>
         prev.map((n) =>
           n.status && n.status.id === target.id
@@ -578,13 +635,85 @@ export function App() {
           : await client.reblogStatus(target.id);
         const canonical = updated.reblog || updated;
         setHomeStatuses((prev) => patchStatusInList(prev, target.id, () => canonical));
+        setBookmarks((prev) => patchStatusInList(prev, target.id, () => canonical));
       } catch (err) {
         setHomeStatuses((prev) =>
           patchStatusInList(prev, target.id, (s) =>
             applyPatch(s, wasBoosted, wasBoosted ? 1 : -1),
           ),
         );
+        setBookmarks((prev) =>
+          patchStatusInList(prev, target.id, (s) =>
+            applyPatch(s, wasBoosted, wasBoosted ? 1 : -1),
+          ),
+        );
         showToast(err instanceof Error ? err.message : 'Boost fehlgeschlagen');
+      }
+    },
+    [client, showToast],
+  );
+
+  const handleToggleBookmark = useCallback(
+    async (target: Status) => {
+      if (!client) return;
+      const wasBookmarked = Boolean(target.bookmarked);
+      const applyPatch = (s: Status, bookmarked: boolean): Status => ({
+        ...s,
+        bookmarked,
+      });
+
+      setHomeStatuses((prev) =>
+        patchStatusInList(prev, target.id, (s) => applyPatch(s, !wasBookmarked)),
+      );
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.status && n.status.id === target.id
+            ? { ...n, status: applyPatch(n.status, !wasBookmarked) }
+            : n,
+        ),
+      );
+      if (wasBookmarked) {
+        setBookmarks((prev) => prev.filter((s) => s.id !== target.id));
+      } else {
+        setBookmarks((prev) => {
+          const nextItem = applyPatch(target, true);
+          return [nextItem, ...prev.filter((s) => s.id !== target.id)];
+        });
+      }
+
+      try {
+        const updated = wasBookmarked
+          ? await client.unbookmarkStatus(target.id)
+          : await client.bookmarkStatus(target.id);
+        setHomeStatuses((prev) => patchStatusInList(prev, target.id, () => updated));
+        setNotifications((prev) =>
+          prev.map((n) =>
+            n.status && n.status.id === target.id ? { ...n, status: updated } : n,
+          ),
+        );
+        if (!wasBookmarked) {
+          setBookmarks((prev) => [updated, ...prev.filter((s) => s.id !== target.id)]);
+          showToast('Als Lesezeichen gespeichert');
+        } else {
+          showToast('Lesezeichen entfernt');
+        }
+      } catch (err) {
+        setHomeStatuses((prev) =>
+          patchStatusInList(prev, target.id, (s) => applyPatch(s, wasBookmarked)),
+        );
+        setNotifications((prev) =>
+          prev.map((n) =>
+            n.status && n.status.id === target.id
+              ? { ...n, status: applyPatch(n.status, wasBookmarked) }
+              : n,
+          ),
+        );
+        if (wasBookmarked) {
+          setBookmarks((prev) => [target, ...prev.filter((s) => s.id !== target.id)]);
+        } else {
+          setBookmarks((prev) => prev.filter((s) => s.id !== target.id));
+        }
+        showToast(err instanceof Error ? err.message : 'Lesezeichen fehlgeschlagen');
       }
     },
     [client, showToast],
@@ -596,6 +725,7 @@ export function App() {
       try {
         await client.deleteStatus(target.id);
         setHomeStatuses((prev) => prev.filter((s) => s.id !== target.id));
+        setBookmarks((prev) => prev.filter((s) => s.id !== target.id));
         showToast('Beitrag gelöscht');
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Löschen fehlgeschlagen');
@@ -620,6 +750,8 @@ export function App() {
     setPendingHomeStatuses([]);
     setNotifications([]);
     setUnreadNotifCount(0);
+    setBookmarks([]);
+    setBookmarksNextMaxId(null);
     setRelationships({});
     setInstanceInfo(null);
     setRouteStack([{ view: 'home' }]);
@@ -710,6 +842,24 @@ export function App() {
                 )}
               </span>
               <span className="nav-label">Mitteilungen</span>
+            </button>
+
+            <button
+              id="nav-bookmarks"
+              type="button"
+              className={`nav-item ${currentRoute.view === 'bookmarks' ? 'active' : ''}`}
+              onClick={() => {
+                navigateRoot({ view: 'bookmarks' });
+                void loadBookmarks();
+              }}
+            >
+              <span className="nav-icon-wrap">
+                <Bookmark
+                  size={24}
+                  strokeWidth={currentRoute.view === 'bookmarks' ? 2.5 : 1.9}
+                />
+              </span>
+              <span className="nav-label">Lesezeichen</span>
             </button>
 
             <button
@@ -838,6 +988,7 @@ export function App() {
             }}
             onToggleLike={handleToggleLike}
             onToggleBoost={handleToggleBoost}
+            onToggleBookmark={handleToggleBookmark}
             onDelete={handleDeleteStatus}
             onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
             onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
@@ -860,6 +1011,30 @@ export function App() {
             }}
             onToggleLike={handleToggleLike}
             onToggleBoost={handleToggleBoost}
+            onToggleBookmark={handleToggleBookmark}
+            onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
+            onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
+          />
+        )}
+
+        {currentRoute.view === 'bookmarks' && (
+          <BookmarksView
+            currentUserId={currentUser.id}
+            statuses={bookmarks}
+            loading={bookmarksLoading}
+            loadingMore={bookmarksLoadingMore}
+            hasMore={Boolean(bookmarksNextMaxId)}
+            error={bookmarksError}
+            onRefresh={() => void loadBookmarks()}
+            onLoadMore={() => void loadMoreBookmarks()}
+            onReply={(st) => {
+              setReplyTarget(st);
+              setComposeModalOpen(true);
+            }}
+            onToggleLike={handleToggleLike}
+            onToggleBoost={handleToggleBoost}
+            onToggleBookmark={handleToggleBookmark}
+            onDelete={handleDeleteStatus}
             onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
             onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
           />
@@ -879,6 +1054,7 @@ export function App() {
             }}
             onToggleLike={handleToggleLike}
             onToggleBoost={handleToggleBoost}
+            onToggleBookmark={handleToggleBookmark}
             onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
             onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
           />
@@ -904,6 +1080,7 @@ export function App() {
             }}
             onToggleLike={handleToggleLike}
             onToggleBoost={handleToggleBoost}
+            onToggleBookmark={handleToggleBookmark}
             onDelete={handleDeleteStatus}
             onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
             onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
@@ -940,6 +1117,7 @@ export function App() {
             }}
             onToggleLike={handleToggleLike}
             onToggleBoost={handleToggleBoost}
+            onToggleBookmark={handleToggleBookmark}
             onDelete={handleDeleteStatus}
             onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
             onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
@@ -995,6 +1173,17 @@ export function App() {
               </span>
             )}
           </span>
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${currentRoute.view === 'bookmarks' ? 'active' : ''}`}
+          onClick={() => {
+            navigateRoot({ view: 'bookmarks' });
+            void loadBookmarks();
+          }}
+          aria-label="Lesezeichen"
+        >
+          <Bookmark size={24} />
         </button>
         <button
           type="button"

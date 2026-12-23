@@ -15,6 +15,7 @@ interface SearchViewProps {
   onReply: (status: Status) => void;
   onToggleLike: (status: Status) => Promise<void>;
   onToggleBoost: (status: Status) => Promise<void>;
+  onToggleBookmark: (status: Status) => Promise<void>;
   onOpenThread: (status: Status) => void;
   onSelectAccount: (account: Account) => void;
 }
@@ -29,6 +30,7 @@ export function SearchView({
   onReply,
   onToggleLike,
   onToggleBoost,
+  onToggleBookmark,
   onOpenThread,
   onSelectAccount,
 }: SearchViewProps) {
@@ -183,6 +185,23 @@ export function SearchView({
             onReply={onReply}
             onToggleLike={onToggleLike}
             onToggleBoost={onToggleBoost}
+            onToggleBookmark={async (target) => {
+              await onToggleBookmark(target);
+              setStatuses((prev) =>
+                prev.map((item) => {
+                  if (item.id === target.id) {
+                    return { ...item, bookmarked: !item.bookmarked };
+                  }
+                  if (item.reblog && item.reblog.id === target.id) {
+                    return {
+                      ...item,
+                      reblog: { ...item.reblog, bookmarked: !item.reblog.bookmarked },
+                    };
+                  }
+                  return item;
+                }),
+              );
+            }}
             onOpenThread={onOpenThread}
             onSelectAccount={onSelectAccount}
           />

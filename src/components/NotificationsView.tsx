@@ -24,6 +24,7 @@ interface NotificationsViewProps {
   onReply: (status: Status) => void;
   onToggleLike: (status: Status) => Promise<void>;
   onToggleBoost: (status: Status) => Promise<void>;
+  onToggleBookmark: (status: Status) => Promise<void>;
   onOpenThread: (status: Status) => void;
   onSelectAccount: (account: Account) => void;
 }
@@ -40,6 +41,7 @@ export function NotificationsView({
   onReply,
   onToggleLike,
   onToggleBoost,
+  onToggleBookmark,
   onOpenThread,
   onSelectAccount,
 }: NotificationsViewProps) {
@@ -164,6 +166,7 @@ export function NotificationsView({
                   onReply={onReply}
                   onToggleLike={onToggleLike}
                   onToggleBoost={onToggleBoost}
+                  onToggleBookmark={onToggleBookmark}
                   onOpenThread={onOpenThread}
                   onSelectAccount={onSelectAccount}
                 />

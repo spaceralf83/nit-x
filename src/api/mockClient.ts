@@ -3,6 +3,7 @@ import type {
   AuthSession,
   CreateStatusPayload,
   InstanceInfo,
+  MediaAttachment,
   Notification,
   PageResult,
   Relationship,
@@ -355,6 +356,9 @@ export class DemoClient implements FediverseClient {
     },
   ];
 
+  private uploadedMedia = new Map<string, MediaAttachment>();
+  private bookmarkedIds: string[] = [];
+
   private findStatusById(id: string): Status | undefined {
     for (const s of this.statuses) {
       if (s.id === id) return s;
@@ -586,6 +590,27 @@ export class DemoClient implements FediverseClient {
     return (await this.getRelationships([id]))[0];
   }
 
+  async uploadMedia(file: File, description?: string): Promise<MediaAttachment> {
+    const id = `media-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let type: MediaAttachment['type'] = 'image';
+    if (file.type.startsWith('video/')) {
+      type = 'video';
+    } else if (file.type.startsWith('audio/')) {
+      type = 'audio';
+    }
+
+    const url = type === 'image' ? await fileToDataUrl(file) : URL.createObjectURL(file);
+    const attachment: MediaAttachment = {
+      id,
+      type,
+      url,
+      preview_url: type === 'image' ? url : null,
+      description: description?.trim() || null,
+    };
+    this.uploadedMedia.set(id, attachment);
+    return structuredClone(attachment);
+  }
+
   async createStatus(payload: CreateStatusPayload): Promise<Status> {
     const escaped = payload.status
       .replace(/&/g, '&amp;')
@@ -613,6 +638,16 @@ export class DemoClient implements FediverseClient {
       }
     }
 
+    const attachments: MediaAttachment[] = [];
+    if (payload.media_ids && payload.media_ids.length > 0) {
+      for (const mediaId of payload.media_ids) {
+        const found = this.uploadedMedia.get(mediaId);
+        if (found) {
+          attachments.push(structuredClone(found));
+        }
+      }
+    }
+
     const newStatus: Status = {
       id: `st-${Date.now()}`,
       created_at: new Date().toISOString(),
@@ -628,10 +663,10 @@ export class DemoClient implements FediverseClient {
       favourites_count: 0,
       favourited: false,
       reblogged: false,
-      content: `<p>${escaped}</p>`,
+      content: escaped ? `<p>${escaped}</p>` : '',
       reblog: null,
       account: structuredClone(this.accounts[0]),
-      media_attachments: [],
+      media_attachments: attachments,
       tags: extractedTags,
     };
 
@@ -691,6 +726,47 @@ export class DemoClient implements FediverseClient {
     return structuredClone(target);
   }
 
+  async bookmarkStatus(id: string): Promise<Status> {
+    const target = this.findStatusById(id);
+    if (!target) throw new Error('Beitrag nicht gefunden');
+    target.bookmarked = true;
+    this.bookmarkedIds = [id, ...this.bookmarkedIds.filter((item) => item !== id)];
+    return structuredClone(target);
+  }
+
+  async unbookmarkStatus(id: string): Promise<Status> {
+    const target = this.findStatusById(id);
+    if (!target) throw new Error('Beitrag nicht gefunden');
+    target.bookmarked = false;
+    this.bookmarkedIds = this.bookmarkedIds.filter((item) => item !== id);
+    return structuredClone(target);
+  }
+
+  async getBookmarks(maxId?: string, limit = 20): Promise<PageResult<Status>> {
+    const allBookmarked: Status[] = [];
+    for (const id of this.bookmarkedIds) {
+      const found = this.findStatusById(id);
+      if (found && found.bookmarked) {
+        allBookmarked.push(structuredClone(found));
+      }
+    }
+
+    let startIndex = 0;
+    if (maxId) {
+      const idx = allBookmarked.findIndex((s) => s.id === maxId);
+      if (idx >= 0) {
+        startIndex = idx + 1;
+      }
+    }
+
+    const slice = allBookmarked.slice(startIndex, startIndex + limit);
+    const hasMore = startIndex + limit < allBookmarked.length;
+    return {
+      items: slice,
+      nextMaxId: hasMore && slice.length > 0 ? slice[slice.length - 1].id : null,
+    };
+  }
+
   async getStatus(id: string): Promise<Status> {
     const found = this.findStatusById(id);
     if (!found) throw new Error('Beitrag nicht gefunden');
@@ -707,6 +783,7 @@ export class DemoClient implements FediverseClient {
 
   async deleteStatus(id: string): Promise<void> {
     this.statuses = this.statuses.filter((s) => s.id !== id);
+    this.bookmarkedIds = this.bookmarkedIds.filter((item) => item !== id);
     for (const key of Object.keys(this.replies)) {
       this.replies[key] = this.replies[key].filter((s) => s.id !== id);
     }

@@ -22,6 +22,7 @@ interface HomeViewProps {
   onReply: (status: Status) => void;
   onToggleLike: (status: Status) => Promise<void>;
   onToggleBoost: (status: Status) => Promise<void>;
+  onToggleBookmark: (status: Status) => Promise<void>;
   onDelete: (status: Status) => Promise<void>;
   onOpenThread: (status: Status) => void;
   onSelectAccount: (account: Account) => void;
@@ -45,6 +46,7 @@ export function HomeView({
   onReply,
   onToggleLike,
   onToggleBoost,
+  onToggleBookmark,
   onDelete,
   onOpenThread,
   onSelectAccount,
@@ -121,6 +123,7 @@ export function HomeView({
               onReply={onReply}
               onToggleLike={onToggleLike}
               onToggleBoost={onToggleBoost}
+              onToggleBookmark={onToggleBookmark}
               onDelete={onDelete}
               onOpenThread={onOpenThread}
               onSelectAccount={onSelectAccount}

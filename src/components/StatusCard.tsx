@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import {
+  Bookmark,
   ExternalLink,
   Heart,
   MessageCircle,
+  Play,
   Repeat2,
   Trash2,
 } from 'lucide-react';
@@ -15,6 +17,7 @@ import {
   sanitizeDisplayNameHtml,
   sanitizeStatusHtml,
 } from '../utils/format';
+import { MediaModal } from './MediaModal';
 
 interface StatusCardProps {
   status: Status;
@@ -23,6 +26,7 @@ interface StatusCardProps {
   onReply: (status: Status) => void;
   onToggleLike: (status: Status) => Promise<void>;
   onToggleBoost: (status: Status) => Promise<void>;
+  onToggleBookmark?: (status: Status) => Promise<void>;
   onDelete?: (status: Status) => Promise<void>;
   onOpenThread: (status: Status) => void;
   onSelectAccount: (account: Account) => void;
@@ -35,6 +39,7 @@ export function StatusCard({
   onReply,
   onToggleLike,
   onToggleBoost,
+  onToggleBookmark,
   onDelete,
   onOpenThread,
   onSelectAccount,
@@ -44,6 +49,8 @@ export function StatusCard({
   const [cwExpanded, setCwExpanded] = useState(false);
   const [liking, setLiking] = useState(false);
   const [boosting, setBoosting] = useState(false);
+  const [bookmarking, setBookmarking] = useState(false);
+  const [activeMediaIndex, setActiveMediaIndex] = useState<number | null>(null);
 
   const hasSpoiler = Boolean(target.spoiler_text?.trim());
   const displayNameHtml = sanitizeDisplayNameHtml(
@@ -52,6 +59,8 @@ export function StatusCard({
   );
   const contentHtml = sanitizeStatusHtml(target.content, target.emojis);
   const canDelete = Boolean(onDelete && !isReblog && target.account.id === currentUserId);
+  const visualMedia = target.media_attachments.filter((m) => m.type !== 'audio');
+  const audioMedia = target.media_attachments.filter((m) => m.type === 'audio');
 
   function handleCardClick(e: React.MouseEvent) {
     if (focal) return;
@@ -80,6 +89,17 @@ export function StatusCard({
       await onToggleBoost(target);
     } finally {
       setBoosting(false);
+    }
+  }
+
+  async function handleBookmark(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (bookmarking || !onToggleBookmark) return;
+    setBookmarking(true);
+    try {
+      await onToggleBookmark(target);
+    } finally {
+      setBookmarking(false);
     }
   }
 
@@ -161,41 +181,92 @@ export function StatusCard({
                 dangerouslySetInnerHTML={{ __html: contentHtml }}
               />
 
-              {target.media_attachments.length > 0 && (
+              {visualMedia.length > 0 && (
                 <div
-                  className={`media-grid count-${Math.min(target.media_attachments.length, 4)}`}
+                  className={`media-grid count-${Math.min(visualMedia.length, 4)}`}
                 >
-                  {target.media_attachments.slice(0, 4).map((media) => {
-                    if (media.type === 'video' || media.type === 'gifv') {
-                      return (
-                        <video
-                          key={media.id}
-                          src={media.url}
-                          poster={media.preview_url || undefined}
-                          className="media-item"
-                          controls
-                          loop={media.type === 'gifv'}
-                          muted={media.type === 'gifv'}
-                          playsInline
-                        />
-                      );
-                    }
+                  {visualMedia.slice(0, 4).map((media, idx) => {
+                    const isVideo = media.type === 'video' || media.type === 'gifv';
+                    const extraCount = idx === 3 && visualMedia.length > 4 ? visualMedia.length - 4 : 0;
+
                     return (
-                      <a
+                      <button
                         key={media.id}
-                        href={media.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        type="button"
+                        className="media-tile"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveMediaIndex(idx);
+                        }}
+                        aria-label={
+                          isVideo
+                            ? media.description
+                              ? `Video öffnen: ${media.description}`
+                              : 'Video im Modal öffnen'
+                            : media.description
+                              ? `Bild öffnen: ${media.description}`
+                              : 'Bild im Modal öffnen'
+                        }
                       >
-                        <img
-                          src={media.preview_url || media.url}
-                          alt={media.description || 'Medienanhang'}
-                          className="media-item"
-                          loading="lazy"
-                        />
-                      </a>
+                        {isVideo ? (
+                          <>
+                            <video
+                              src={media.url}
+                              poster={media.preview_url || undefined}
+                              className="media-item"
+                              preload="metadata"
+                              autoPlay={media.type === 'gifv'}
+                              loop={media.type === 'gifv'}
+                              muted
+                              playsInline
+                            />
+                            {media.type === 'video' ? (
+                              <span className="media-play-badge" aria-hidden="true">
+                                <Play size={22} fill="currentColor" />
+                              </span>
+                            ) : (
+                              <span className="media-badge" aria-hidden="true">
+                                GIF
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <img
+                            src={media.preview_url || media.url}
+                            alt={media.description || 'Medienanhang'}
+                            className="media-item"
+                            loading="lazy"
+                          />
+                        )}
+
+                        {media.description?.trim() && media.type !== 'gifv' && (
+                          <span className="media-badge" aria-hidden="true">
+                            ALT
+                          </span>
+                        )}
+
+                        {extraCount > 0 && (
+                          <span className="media-more-overlay" aria-hidden="true">
+                            +{extraCount}
+                          </span>
+                        )}
+                      </button>
                     );
                   })}
+                </div>
+              )}
+
+              {audioMedia.length > 0 && (
+                <div className="media-audio-list">
+                  {audioMedia.map((media) => (
+                    <audio
+                      key={media.id}
+                      src={media.url}
+                      controls
+                      className="media-audio"
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                  ))}
                 </div>
               )}
             </>
@@ -255,6 +326,26 @@ export function StatusCard({
               <span>{formatCount(target.favourites_count)}</span>
             </button>
 
+            {onToggleBookmark && (
+              <button
+                type="button"
+                className={`action-btn bookmark ${target.bookmarked ? 'active' : ''}`}
+                onClick={handleBookmark}
+                disabled={bookmarking}
+                aria-label={
+                  target.bookmarked ? 'Lesezeichen entfernen' : 'Als Lesezeichen speichern'
+                }
+                title={
+                  target.bookmarked ? 'Lesezeichen entfernen' : 'Als Lesezeichen speichern'
+                }
+              >
+                <Bookmark
+                  size={18}
+                  fill={target.bookmarked ? 'currentColor' : 'none'}
+                />
+              </button>
+            )}
+
             {canDelete ? (
               <button
                 type="button"
@@ -286,6 +377,14 @@ export function StatusCard({
           </div>
         </div>
       </div>
+
+      {activeMediaIndex !== null && visualMedia.length > 0 && (
+        <MediaModal
+          items={visualMedia}
+          initialIndex={activeMediaIndex}
+          onClose={() => setActiveMediaIndex(null)}
+        />
+      )}
     </article>
   );
 }

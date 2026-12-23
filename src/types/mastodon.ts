@@ -161,6 +161,7 @@ export interface CreateStatusPayload {
   visibility?: StatusVisibility;
   spoiler_text?: string;
   sensitive?: boolean;
+  media_ids?: string[];
 }
 
 export interface UpdateProfilePayload {

@@ -3,6 +3,7 @@ import type {
   AuthSession,
   CreateStatusPayload,
   InstanceInfo,
+  MediaAttachment,
   Notification,
   PageResult,
   Relationship,
@@ -45,11 +46,15 @@ export interface FediverseClient {
   followAccount(id: string): Promise<Relationship>;
   unfollowAccount(id: string): Promise<Relationship>;
   setAccountNotify(id: string, notify: boolean): Promise<Relationship>;
+  uploadMedia(file: File, description?: string): Promise<MediaAttachment>;
   createStatus(payload: CreateStatusPayload): Promise<Status>;
   favouriteStatus(id: string): Promise<Status>;
   unfavouriteStatus(id: string): Promise<Status>;
   reblogStatus(id: string): Promise<Status>;
   unreblogStatus(id: string): Promise<Status>;
+  bookmarkStatus(id: string): Promise<Status>;
+  unbookmarkStatus(id: string): Promise<Status>;
+  getBookmarks(maxId?: string, limit?: number): Promise<PageResult<Status>>;
   getStatus(id: string): Promise<Status>;
   getStatusContext(id: string): Promise<StatusContext>;
   deleteStatus(id: string): Promise<void>;
@@ -341,6 +346,59 @@ export class MastodonClient implements FediverseClient {
     return data;
   }
 
+  async uploadMedia(file: File, description?: string): Promise<MediaAttachment> {
+    const buildFormData = () => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const trimmedDesc = description?.trim();
+      if (trimmedDesc) {
+        formData.append('description', trimmedDesc);
+      }
+      return formData;
+    };
+
+    let media: MediaAttachment;
+    let statusCode: number;
+
+    try {
+      const res = await this.request<MediaAttachment>('/api/v2/media', {
+        method: 'POST',
+        body: buildFormData(),
+      });
+      media = res.data;
+      statusCode = res.response.status;
+    } catch (err) {
+      // Fallback for older Mastodon/Fediverse servers without /api/v2/media
+      const message = err instanceof Error ? err.message : '';
+      if (message.includes('404')) {
+        const res = await this.request<MediaAttachment>('/api/v1/media', {
+          method: 'POST',
+          body: buildFormData(),
+        });
+        return res.data;
+      }
+      throw err;
+    }
+
+    // Mastodon returns 202 while processing larger images/videos asynchronously.
+    // Poll /api/v1/media/:id until processing completes (HTTP 200).
+    if (statusCode === 202 && media.id) {
+      const maxAttempts = 30;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        const poll = await this.request<MediaAttachment>(
+          `/api/v1/media/${encodeURIComponent(media.id)}`,
+        );
+        if (poll.response.status === 200 && poll.data?.url) {
+          return poll.data;
+        }
+      }
+      throw new Error('Medienverarbeitung dauert zu lange. Bitte versuche es erneut.');
+    }
+
+    return media;
+  }
+
   async createStatus(payload: CreateStatusPayload): Promise<Status> {
     const { data } = await this.request<Status>('/api/v1/statuses', {
       method: 'POST',
@@ -350,6 +408,7 @@ export class MastodonClient implements FediverseClient {
         visibility: payload.visibility || 'public',
         spoiler_text: payload.spoiler_text || undefined,
         sensitive: payload.sensitive || undefined,
+        media_ids: payload.media_ids && payload.media_ids.length > 0 ? payload.media_ids : undefined,
       }),
     });
     return data;
@@ -385,6 +444,34 @@ export class MastodonClient implements FediverseClient {
       { method: 'POST' },
     );
     return data;
+  }
+
+  async bookmarkStatus(id: string): Promise<Status> {
+    const { data } = await this.request<Status>(
+      `/api/v1/statuses/${encodeURIComponent(id)}/bookmark`,
+      { method: 'POST' },
+    );
+    return data;
+  }
+
+  async unbookmarkStatus(id: string): Promise<Status> {
+    const { data } = await this.request<Status>(
+      `/api/v1/statuses/${encodeURIComponent(id)}/unbookmark`,
+      { method: 'POST' },
+    );
+    return data;
+  }
+
+  async getBookmarks(maxId?: string, limit = 20): Promise<PageResult<Status>> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (maxId) params.set('max_id', maxId);
+    const { data, response } = await this.request<Status[]>(
+      `/api/v1/bookmarks?${params.toString()}`,
+    );
+    return {
+      items: data,
+      nextMaxId: parseNextMaxId(response.headers.get('Link'), data, limit),
+    };
   }
 
   async getStatus(id: string): Promise<Status> {

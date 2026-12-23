@@ -16,6 +16,7 @@ interface ThreadViewProps {
   onReplyModal: (status: Status) => void;
   onToggleLike: (status: Status) => Promise<void>;
   onToggleBoost: (status: Status) => Promise<void>;
+  onToggleBookmark: (status: Status) => Promise<void>;
   onDelete: (status: Status) => Promise<void>;
   onOpenThread: (status: Status) => void;
   onSelectAccount: (account: Account) => void;
@@ -32,6 +33,7 @@ export function ThreadView({
   onReplyModal,
   onToggleLike,
   onToggleBoost,
+  onToggleBookmark,
   onDelete,
   onOpenThread,
   onSelectAccount,
@@ -96,6 +98,14 @@ export function ThreadView({
     }));
   }
 
+  async function handleBookmark(target: Status) {
+    await onToggleBookmark(target);
+    updateLocalStatus(target.id, (s) => ({
+      ...s,
+      bookmarked: !s.bookmarked,
+    }));
+  }
+
   return (
     <section aria-label="Beitrag und Antworten">
       <header className="sticky-header">
@@ -122,6 +132,7 @@ export function ThreadView({
           onReply={onReplyModal}
           onToggleLike={handleLike}
           onToggleBoost={handleBoost}
+          onToggleBookmark={handleBookmark}
           onDelete={onDelete}
           onOpenThread={onOpenThread}
           onSelectAccount={onSelectAccount}
@@ -135,6 +146,7 @@ export function ThreadView({
         onReply={onReplyModal}
         onToggleLike={handleLike}
         onToggleBoost={handleBoost}
+        onToggleBookmark={handleBookmark}
         onDelete={async (st) => {
           await onDelete(st);
           onBack();
@@ -178,6 +190,7 @@ export function ThreadView({
             onReply={onReplyModal}
             onToggleLike={handleLike}
             onToggleBoost={handleBoost}
+            onToggleBookmark={handleBookmark}
             onDelete={async (st) => {
               await onDelete(st);
               setDescendants((prev) => prev.filter((item) => item.id !== st.id));

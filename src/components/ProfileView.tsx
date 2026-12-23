@@ -31,6 +31,7 @@ interface ProfileViewProps {
   onReply: (status: Status) => void;
   onToggleLike: (status: Status) => Promise<void>;
   onToggleBoost: (status: Status) => Promise<void>;
+  onToggleBookmark: (status: Status) => Promise<void>;
   onDelete: (status: Status) => Promise<void>;
   onOpenThread: (status: Status) => void;
   onSelectAccount: (account: Account) => void;
@@ -50,6 +51,7 @@ export function ProfileView({
   onReply,
   onToggleLike,
   onToggleBoost,
+  onToggleBookmark,
   onDelete,
   onOpenThread,
   onSelectAccount,
@@ -351,6 +353,23 @@ export function ProfileView({
                             ? Math.max(0, item.reblog.reblogs_count - 1)
                             : item.reblog.reblogs_count + 1,
                         },
+                      };
+                    }
+                    return item;
+                  }),
+                );
+              }}
+              onToggleBookmark={async (target) => {
+                await onToggleBookmark(target);
+                setStatuses((prev) =>
+                  prev.map((item) => {
+                    if (item.id === target.id) {
+                      return { ...item, bookmarked: !item.bookmarked };
+                    }
+                    if (item.reblog && item.reblog.id === target.id) {
+                      return {
+                        ...item,
+                        reblog: { ...item.reblog, bookmarked: !item.reblog.bookmarked },
                       };
                     }
                     return item;

@@ -5,10 +5,12 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
+  type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
-import { AlertTriangle, Hash, Send } from 'lucide-react';
+import { AlertTriangle, Film, Hash, ImagePlus, Music, Send, X } from 'lucide-react';
 import type { FediverseClient } from '../api/client';
 import type {
   Account,
@@ -24,6 +26,17 @@ import {
   type ActiveHashtagToken,
   type RankedHashtag,
 } from '../utils/hashtags';
+
+const MAX_ATTACHMENTS = 4;
+const MAX_ALT_TEXT_LENGTH = 1500;
+
+interface DraftAttachment {
+  id: string;
+  file: File;
+  previewUrl: string;
+  kind: 'image' | 'video' | 'audio';
+  description: string;
+}
 
 interface ComposerProps {
   client?: FediverseClient;
@@ -68,7 +81,9 @@ export function Composer({
   const [visibility, setVisibility] = useState<StatusVisibility>(
     replyTo?.visibility || 'public',
   );
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [animateHeight, setAnimateHeight] = useState(false);
 
@@ -81,7 +96,21 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
   const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const attachmentsRef = useRef<DraftAttachment[]>([]);
   const lastMeasuredWidthRef = useRef<number>(0);
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  useEffect(() => {
+    return () => {
+      for (const item of attachmentsRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
 
   const syncTextareaHeight = useCallback(() => {
     const textarea = textareaRef.current;
@@ -236,7 +265,103 @@ export function Composer({
   const totalLength = text.length + (showCw ? spoilerText.length : 0);
   const remaining = maxCharacters - totalLength;
   const isOver = remaining < 0;
-  const isEmpty = text.trim().length === 0;
+  const isEmpty = text.trim().length === 0 && attachments.length === 0;
+
+  function addFiles(fileList: FileList | File[]) {
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+
+    const remainingSlots = MAX_ATTACHMENTS - attachments.length;
+    if (remainingSlots <= 0) {
+      setError(`Maximal ${MAX_ATTACHMENTS} Anhänge pro Beitrag möglich.`);
+      return;
+    }
+
+    const accepted: DraftAttachment[] = [];
+    let skippedUnsupported = false;
+    let skippedLimit = false;
+
+    for (const file of incoming) {
+      if (accepted.length >= remainingSlots) {
+        skippedLimit = true;
+        break;
+      }
+
+      let kind: DraftAttachment['kind'] | null = null;
+      if (file.type.startsWith('image/')) {
+        kind = 'image';
+      } else if (file.type.startsWith('video/')) {
+        kind = 'video';
+      } else if (file.type.startsWith('audio/')) {
+        kind = 'audio';
+      }
+
+      if (!kind) {
+        skippedUnsupported = true;
+        continue;
+      }
+
+      accepted.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        kind,
+        description: '',
+      });
+    }
+
+    if (accepted.length > 0) {
+      setAttachments((prev) => [...prev, ...accepted]);
+    }
+
+    if (skippedUnsupported) {
+      setError('Nur Bild-, Video- und Audiodateien können angehängt werden.');
+    } else if (skippedLimit) {
+      setError(`Es wurden nur die ersten ${MAX_ATTACHMENTS} Anhänge übernommen.`);
+    } else {
+      setError(null);
+    }
+  }
+
+  function handleFileSelect(e: ChangeEvent<HTMLInputElement>) {
+    if (e.target.files) {
+      addFiles(e.target.files);
+    }
+    // Reset input so selecting the same file again still triggers onChange
+    e.target.value = '';
+  }
+
+  function handlePaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = e.clipboardData?.files;
+    if (!files || files.length === 0) return;
+    const mediaFiles = Array.from(files).filter(
+      (f) => f.type.startsWith('image/') || f.type.startsWith('video/') || f.type.startsWith('audio/'),
+    );
+    if (mediaFiles.length > 0) {
+      e.preventDefault();
+      addFiles(mediaFiles);
+    }
+  }
+
+  function removeAttachment(id: string) {
+    setAttachments((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  }
+
+  function updateAttachmentDescription(id: string, description: string) {
+    setAttachments((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, description: description.slice(0, MAX_ALT_TEXT_LENGTH) }
+          : item,
+      ),
+    );
+  }
 
   function applyHashtagSuggestion(tag: StatusTag) {
     if (!activeToken) return;
@@ -266,13 +391,37 @@ export function Composer({
     setSubmitting(true);
     setError(null);
     try {
+      let mediaIds: string[] | undefined;
+
+      if (attachments.length > 0) {
+        if (!client) {
+          throw new Error('Medien-Upload ist derzeit nicht verfügbar.');
+        }
+        setUploadingMedia(true);
+        mediaIds = [];
+        for (const item of attachments) {
+          const uploaded = await client.uploadMedia(
+            item.file,
+            item.description.trim() || undefined,
+          );
+          mediaIds.push(uploaded.id);
+        }
+        setUploadingMedia(false);
+      }
+
       await onSubmit({
         status: text.trim(),
         in_reply_to_id: replyTo?.id,
         visibility,
         spoiler_text: showCw && spoilerText.trim() ? spoilerText.trim() : undefined,
         sensitive: showCw && spoilerText.trim().length > 0,
+        media_ids: mediaIds,
       });
+
+      for (const item of attachments) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+      setAttachments([]);
       setText(replyTo ? initialMention : '');
       setCursorPos(replyTo ? initialMention.length : 0);
       setRemoteTags([]);
@@ -284,6 +433,7 @@ export function Composer({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Post konnte nicht gesendet werden.');
     } finally {
+      setUploadingMedia(false);
       setSubmitting(false);
     }
   }
@@ -379,6 +529,7 @@ export function Composer({
               onClick={(e) => syncCursorFromElement(e.currentTarget)}
               onKeyUp={(e) => syncCursorFromElement(e.currentTarget)}
               onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
               rows={replyTo ? 3 : 2}
               autoFocus={autoFocus}
               aria-label={replyTo ? 'Antwort verfassen' : 'Neuen Beitrag verfassen'}
@@ -455,6 +606,76 @@ export function Composer({
           )}
         </div>
 
+        {attachments.length > 0 && (
+          <div className="composer-attachments" aria-label="Angehängte Medien">
+            {attachments.map((item, idx) => (
+              <div key={item.id} className="composer-attachment-card">
+                <div className="composer-attachment-thumb">
+                  {item.kind === 'image' ? (
+                    <img
+                      src={item.previewUrl}
+                      alt={item.description || item.file.name}
+                      className="composer-attachment-media"
+                    />
+                  ) : item.kind === 'video' ? (
+                    <>
+                      <video
+                        src={item.previewUrl}
+                        className="composer-attachment-media"
+                        muted
+                        playsInline
+                        preload="metadata"
+                      />
+                      <span className="composer-attachment-kind" aria-hidden="true">
+                        <Film size={12} />
+                      </span>
+                    </>
+                  ) : (
+                    <div className="composer-attachment-audio-icon" aria-hidden="true">
+                      <Music size={22} />
+                    </div>
+                  )}
+                </div>
+
+                <div className="composer-attachment-meta">
+                  <div className="composer-attachment-header">
+                    <span className="composer-attachment-name" title={item.file.name}>
+                      {item.file.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="composer-attachment-remove"
+                      onClick={() => removeAttachment(item.id)}
+                      disabled={submitting}
+                      aria-label={`Anhang ${idx + 1} entfernen`}
+                      title="Anhang entfernen"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    className="composer-alt-input"
+                    placeholder="Alt-Text (Beschreibung für Barrierefreiheit)…"
+                    value={item.description}
+                    onChange={(e) => updateAttachmentDescription(item.id, e.target.value)}
+                    maxLength={MAX_ALT_TEXT_LENGTH}
+                    disabled={submitting}
+                    aria-label={`Alt-Text für Anhang ${idx + 1}`}
+                  />
+
+                  {item.description.length > 0 && (
+                    <div className="composer-alt-counter">
+                      ALT · {item.description.length}/{MAX_ALT_TEXT_LENGTH}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {error && (
           <div className="alert-box alert-error" role="alert">
             {error}
@@ -463,6 +684,35 @@ export function Composer({
 
         <div className="composer-toolbar">
           <div className="composer-tools-left">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/*,audio/*"
+              multiple
+              onChange={handleFileSelect}
+              hidden
+            />
+
+            <button
+              type="button"
+              className={`composer-tool-btn ${attachments.length > 0 ? 'active' : ''}`}
+              onClick={() => fileInputRef.current?.click()}
+              disabled={!client || submitting || attachments.length >= MAX_ATTACHMENTS}
+              title={
+                attachments.length >= MAX_ATTACHMENTS
+                  ? `Maximal ${MAX_ATTACHMENTS} Anhänge erreicht`
+                  : 'Bild, Video oder Audio anhängen'
+              }
+              aria-label="Medien anhängen"
+            >
+              <ImagePlus size={16} />
+              <span>
+                {attachments.length > 0
+                  ? `${attachments.length}/${MAX_ATTACHMENTS}`
+                  : 'Medien'}
+              </span>
+            </button>
+
             <button
               type="button"
               className={`composer-tool-btn ${showCw ? 'active' : ''}`}
@@ -500,7 +750,10 @@ export function Composer({
               disabled={isEmpty || isOver || submitting}
             >
               {submitting ? (
-                <span className="spinner" style={{ width: 15, height: 15, borderWidth: 2 }} />
+                <>
+                  <span className="spinner" style={{ width: 15, height: 15, borderWidth: 2 }} />
+                  {uploadingMedia && <span>Lädt hoch…</span>}
+                </>
               ) : (
                 <>
                   <Send size={14} />
