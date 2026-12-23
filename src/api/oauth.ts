@@ -1,0 +1,260 @@
+import type { Account, AuthSession, OAuthAppRegistration } from '../types/mastodon';
+
+const SESSION_STORAGE_KEY = 'nitx_auth_session_v1';
+const PENDING_OAUTH_KEY = 'nitx_pending_oauth_v1';
+const OAUTH_SCOPES = 'read write follow';
+
+export interface PendingOAuthState {
+  instanceUrl: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  state: string;
+  codeVerifier: string;
+  isOob?: boolean;
+}
+
+export function normalizeInstanceUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('Bitte gib eine Server-Domain ein (z. B. gts.example.org oder mastodon.social).');
+  }
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withProtocol);
+  } catch {
+    throw new Error('Ungültige Server-URL. Beispiel: https://gts.example.org');
+  }
+  if (!parsed.hostname || !parsed.hostname.includes('.') && parsed.hostname !== 'localhost') {
+    throw new Error('Bitte gib eine gültige Domain oder localhost ein.');
+  }
+  return `${parsed.protocol}//${parsed.host}`;
+}
+
+function base64UrlEncode(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function generateRandomString(byteLength = 32): string {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return base64UrlEncode(bytes);
+}
+
+async function generatePkceChallenge(verifier: string): Promise<string | null> {
+  if (!crypto?.subtle) {
+    return null;
+  }
+  const data = new TextEncoder().encode(verifier);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return base64UrlEncode(new Uint8Array(digest));
+}
+
+export function getDefaultRedirectUri(): string {
+  return `${window.location.origin}/oauth/callback`;
+}
+
+export async function registerOAuthApp(
+  instanceUrl: string,
+  redirectUri: string,
+): Promise<OAuthAppRegistration> {
+  const response = await fetch(`${instanceUrl}/api/v1/apps`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      client_name: 'nit-x',
+      redirect_uris: redirectUri,
+      scopes: OAUTH_SCOPES,
+      website: window.location.origin,
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw new Error(
+      `App-Registrierung fehlgeschlagen (${response.status}). Prüfe Domain & CORS-Konfiguration des Servers. ${text}`.trim(),
+    );
+  }
+
+  const data = (await response.json()) as OAuthAppRegistration;
+  if (!data.client_id || !data.client_secret) {
+    throw new Error('Server hat keine gültige client_id / client_secret zurückgegeben.');
+  }
+  return data;
+}
+
+export async function beginOAuthFlow(
+  rawInstanceUrl: string,
+  options?: { useOob?: boolean },
+): Promise<{ authorizeUrl: string; pending: PendingOAuthState }> {
+  const instanceUrl = normalizeInstanceUrl(rawInstanceUrl);
+  const isOob = Boolean(options?.useOob);
+  const redirectUri = isOob ? 'urn:ietf:wg:oauth:2.0:oob' : getDefaultRedirectUri();
+
+  const app = await registerOAuthApp(instanceUrl, redirectUri);
+  const state = generateRandomString(24);
+  const codeVerifier = generateRandomString(48);
+  const codeChallenge = await generatePkceChallenge(codeVerifier);
+
+  const pending: PendingOAuthState = {
+    instanceUrl,
+    clientId: app.client_id,
+    clientSecret: app.client_secret,
+    redirectUri,
+    state,
+    codeVerifier: codeChallenge ? codeVerifier : '',
+    isOob,
+  };
+
+  localStorage.setItem(PENDING_OAUTH_KEY, JSON.stringify(pending));
+
+  const params = new URLSearchParams({
+    client_id: app.client_id,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: OAUTH_SCOPES,
+    state,
+  });
+
+  if (codeChallenge) {
+    params.set('code_challenge', codeChallenge);
+    params.set('code_challenge_method', 'S256');
+  }
+
+  const authorizeUrl = `${instanceUrl}/oauth/authorize?${params.toString()}`;
+  return { authorizeUrl, pending };
+}
+
+export function getPendingOAuthState(): PendingOAuthState | null {
+  try {
+    const raw = localStorage.getItem(PENDING_OAUTH_KEY);
+    return raw ? (JSON.parse(raw) as PendingOAuthState) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingOAuthState(): void {
+  localStorage.removeItem(PENDING_OAUTH_KEY);
+}
+
+export async function exchangeCodeForSession(
+  code: string,
+  returnedState?: string | null,
+): Promise<AuthSession> {
+  const pending = getPendingOAuthState();
+  if (!pending) {
+    throw new Error('Keine laufende OAuth2-Anmeldung gefunden. Bitte starte den Login erneut.');
+  }
+
+  if (!pending.isOob && returnedState && returnedState !== pending.state) {
+    clearPendingOAuthState();
+    throw new Error('OAuth2 State stimmt nicht überein (CSRF-Schutz). Bitte erneut anmelden.');
+  }
+
+  // GoToSocial (fosite) and Mastodon (doorkeeper) both accept application/x-www-form-urlencoded
+  const form = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code: code.trim(),
+    client_id: pending.clientId,
+    client_secret: pending.clientSecret,
+    redirect_uri: pending.redirectUri,
+    scope: OAUTH_SCOPES,
+  });
+
+  if (pending.codeVerifier) {
+    form.set('code_verifier', pending.codeVerifier);
+  }
+
+  const tokenRes = await fetch(`${pending.instanceUrl}/oauth/token`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+    },
+    body: form.toString(),
+  });
+
+  if (!tokenRes.ok) {
+    const errText = await tokenRes.text().catch(() => '');
+    throw new Error(`Token-Austausch fehlgeschlagen (${tokenRes.status}): ${errText}`);
+  }
+
+  const tokenData = (await tokenRes.json()) as { access_token?: string };
+  if (!tokenData.access_token) {
+    throw new Error('Server hat kein access_token zurückgegeben.');
+  }
+
+  const accountRes = await fetch(`${pending.instanceUrl}/api/v1/accounts/verify_credentials`, {
+    headers: {
+      Authorization: `Bearer ${tokenData.access_token}`,
+      Accept: 'application/json',
+    },
+  });
+
+  if (!accountRes.ok) {
+    throw new Error(`Account-Verifizierung fehlgeschlagen (${accountRes.status}).`);
+  }
+
+  const account = (await accountRes.json()) as Account;
+
+  const session: AuthSession = {
+    instanceUrl: pending.instanceUrl,
+    accessToken: tokenData.access_token,
+    clientId: pending.clientId,
+    clientSecret: pending.clientSecret,
+    account,
+    isDemo: false,
+  };
+
+  saveSession(session);
+  clearPendingOAuthState();
+  return session;
+}
+
+export function loadSession(): AuthSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as AuthSession;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(session: AuthSession): void {
+  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+}
+
+export function clearSession(): void {
+  localStorage.removeItem(SESSION_STORAGE_KEY);
+}
+
+export async function revokeSession(session: AuthSession): Promise<void> {
+  clearSession();
+  if (session.isDemo) return;
+  try {
+    const form = new URLSearchParams({
+      client_id: session.clientId,
+      client_secret: session.clientSecret,
+      token: session.accessToken,
+    });
+    await fetch(`${session.instanceUrl}/oauth/revoke`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    });
+  } catch {
+    // Best-effort revoke
+  }
+}

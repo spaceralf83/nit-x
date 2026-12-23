@@ -1,0 +1,169 @@
+export interface CustomEmoji {
+  shortcode: string;
+  url: string;
+  static_url: string;
+  visible_in_picker?: boolean;
+}
+
+export interface AccountField {
+  name: string;
+  value: string;
+  verified_at?: string | null;
+}
+
+export interface Account {
+  id: string;
+  username: string;
+  acct: string;
+  display_name: string;
+  locked: boolean;
+  bot?: boolean;
+  created_at: string;
+  note: string;
+  url: string;
+  avatar: string;
+  avatar_static?: string;
+  header: string;
+  header_static?: string;
+  followers_count: number;
+  following_count: number;
+  statuses_count: number;
+  emojis?: CustomEmoji[];
+  fields?: AccountField[];
+}
+
+export interface MediaAttachment {
+  id: string;
+  type: 'unknown' | 'image' | 'gifv' | 'video' | 'audio';
+  url: string;
+  preview_url?: string | null;
+  description?: string | null;
+  blurhash?: string | null;
+  meta?: {
+    original?: {
+      width?: number;
+      height?: number;
+      aspect?: number;
+    };
+  };
+}
+
+export interface StatusMention {
+  id: string;
+  username: string;
+  url: string;
+  acct: string;
+}
+
+export interface StatusTag {
+  name: string;
+  url: string;
+}
+
+export type StatusVisibility = 'public' | 'unlisted' | 'private' | 'direct';
+
+export interface Status {
+  id: string;
+  created_at: string;
+  in_reply_to_id: string | null;
+  in_reply_to_account_id: string | null;
+  sensitive: boolean;
+  spoiler_text: string;
+  visibility: StatusVisibility;
+  language?: string | null;
+  uri: string;
+  url?: string | null;
+  replies_count: number;
+  reblogs_count: number;
+  favourites_count: number;
+  edited_at?: string | null;
+  favourited?: boolean;
+  reblogged?: boolean;
+  bookmarked?: boolean;
+  content: string;
+  reblog: Status | null;
+  account: Account;
+  media_attachments: MediaAttachment[];
+  mentions?: StatusMention[];
+  tags?: StatusTag[];
+  emojis?: CustomEmoji[];
+}
+
+export type NotificationType =
+  | 'mention'
+  | 'status'
+  | 'reblog'
+  | 'follow'
+  | 'follow_request'
+  | 'favourite'
+  | 'poll'
+  | 'update'
+  | string;
+
+export interface Notification {
+  id: string;
+  type: NotificationType;
+  created_at: string;
+  account: Account;
+  status?: Status | null;
+}
+
+export interface Relationship {
+  id: string;
+  following: boolean;
+  showing_reblogs?: boolean;
+  followed_by: boolean;
+  blocking: boolean;
+  blocked_by?: boolean;
+  muting: boolean;
+  requested: boolean;
+}
+
+export interface SearchResults {
+  accounts: Account[];
+  statuses: Status[];
+  hashtags: StatusTag[];
+}
+
+export interface StatusContext {
+  ancestors: Status[];
+  descendants: Status[];
+}
+
+export interface InstanceInfo {
+  domain: string;
+  title: string;
+  description?: string;
+  version?: string;
+  maxCharacters: number;
+}
+
+export interface CreateStatusPayload {
+  status: string;
+  in_reply_to_id?: string;
+  visibility?: StatusVisibility;
+  spoiler_text?: string;
+  sensitive?: boolean;
+}
+
+export interface PageResult<T> {
+  items: T[];
+  nextMaxId: string | null;
+}
+
+export interface AuthSession {
+  instanceUrl: string;
+  accessToken: string;
+  clientId: string;
+  clientSecret: string;
+  account: Account;
+  isDemo?: boolean;
+}
+
+export interface OAuthAppRegistration {
+  id: string;
+  name: string;
+  client_id: string;
+  client_secret: string;
+  redirect_uri?: string;
+}

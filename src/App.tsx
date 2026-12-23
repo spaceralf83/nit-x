@@ -1,0 +1,825 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Bell,
+  Download,
+  Feather,
+  Home,
+  LogOut,
+  Search,
+  User,
+} from 'lucide-react';
+import { usePwaInstall } from './hooks/usePwaInstall';
+import { MastodonClient, type FediverseClient } from './api/client';
+import { createDemoSession, DemoClient } from './api/mockClient';
+import {
+  clearPendingOAuthState,
+  exchangeCodeForSession,
+  loadSession,
+  revokeSession,
+  saveSession,
+} from './api/oauth';
+import { BrandLogo } from './components/BrandLogo';
+import { ComposeModal } from './components/ComposeModal';
+import { HomeView } from './components/HomeView';
+import { LoginView } from './components/LoginView';
+import { NotificationsView } from './components/NotificationsView';
+import { ProfileView } from './components/ProfileView';
+import { RightSidebar } from './components/RightSidebar';
+import { SearchView } from './components/SearchView';
+import { ThreadView } from './components/ThreadView';
+import type {
+  Account,
+  AuthSession,
+  CreateStatusPayload,
+  InstanceInfo,
+  Notification,
+  Relationship,
+  Status,
+} from './types/mastodon';
+import { getDisplayName } from './utils/format';
+
+type ThemeMode = 'dark' | 'dim' | 'light';
+
+type Route =
+  | { view: 'home' }
+  | { view: 'notifications' }
+  | { view: 'search'; query: string }
+  | { view: 'profile'; account: Account }
+  | { view: 'thread'; status: Status };
+
+const THEME_STORAGE_KEY = 'nitx_theme_v1';
+
+function patchStatusInList(
+  list: Status[],
+  targetId: string,
+  updater: (s: Status) => Status,
+): Status[] {
+  return list.map((item) => {
+    if (item.id === targetId) {
+      return updater(item);
+    }
+    if (item.reblog && item.reblog.id === targetId) {
+      return { ...item, reblog: updater(item.reblog) };
+    }
+    return item;
+  });
+}
+
+export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === 'light' || saved === 'dim' || saved === 'dark' ? saved : 'dark';
+  });
+
+  const [session, setSession] = useState<AuthSession | null>(() => loadSession());
+  const [isExchangingCallback, setIsExchangingCallback] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [routeStack, setRouteStack] = useState<Route[]>([{ view: 'home' }]);
+  const currentRoute = routeStack[routeStack.length - 1];
+
+  const [instanceInfo, setInstanceInfo] = useState<InstanceInfo | null>(null);
+
+  // Home timeline state
+  const [homeStatuses, setHomeStatuses] = useState<Status[]>([]);
+  const [homeNextMaxId, setHomeNextMaxId] = useState<string | null>(null);
+  const [homeLoading, setHomeLoading] = useState(false);
+  const [homeLoadingMore, setHomeLoadingMore] = useState(false);
+  const [homeError, setHomeError] = useState<string | null>(null);
+
+  // Notifications state
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notifNextMaxId, setNotifNextMaxId] = useState<string | null>(null);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifLoadingMore, setNotifLoadingMore] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
+
+  // Relationship cache by account ID
+  const [relationships, setRelationships] = useState<Record<string, Relationship>>({});
+
+  // Compose / Reply modal
+  const [composeModalOpen, setComposeModalOpen] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<Status | null>(null);
+
+  // Toast feedback
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    window.setTimeout(() => {
+      setToast((curr) => (curr === message ? null : curr));
+    }, 2800);
+  }, []);
+
+  const { canInstall, promptInstall } = usePwaInstall();
+
+  // Apply theme to <html> and sync PWA theme-color
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      const color =
+        theme === 'dark' ? '#000000' : theme === 'dim' ? '#15202b' : '#ffffff';
+      metaTheme.setAttribute('content', color);
+    }
+  }, [theme]);
+
+  // Handle OAuth2 redirect callback (?code=...&state=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const errorParam = params.get('error');
+    const errorDesc = params.get('error_description');
+
+    if (errorParam) {
+      clearPendingOAuthState();
+      setAuthError(errorDesc || `OAuth2 Fehler: ${errorParam}`);
+      window.history.replaceState({}, document.title, '/');
+      return;
+    }
+
+    if (!code) return;
+
+    let cancelled = false;
+    setIsExchangingCallback(true);
+    setAuthError(null);
+
+    exchangeCodeForSession(code, params.get('state'))
+      .then((newSession) => {
+        if (cancelled) return;
+        setSession(newSession);
+        window.history.replaceState({}, document.title, '/');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setAuthError(
+          err instanceof Error ? err.message : 'OAuth2 Anmeldung fehlgeschlagen.',
+        );
+        window.history.replaceState({}, document.title, '/');
+      })
+      .finally(() => {
+        if (!cancelled) setIsExchangingCallback(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const client: FediverseClient | null = useMemo(() => {
+    if (!session) return null;
+    return session.isDemo ? new DemoClient() : new MastodonClient(session);
+  }, [session]);
+
+  // Navigation helpers
+  const navigateRoot = useCallback((next: Route) => {
+    setRouteStack([next]);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const pushRoute = useCallback((next: Route) => {
+    setRouteStack((prev) => [...prev, next]);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const goBack = useCallback(() => {
+    setRouteStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : [{ view: 'home' }]));
+  }, []);
+
+  // Data loaders
+  const loadHomeTimeline = useCallback(async () => {
+    if (!client) return;
+    setHomeLoading(true);
+    setHomeError(null);
+    try {
+      const page = await client.getHomeTimeline();
+      setHomeStatuses(page.items);
+      setHomeNextMaxId(page.nextMaxId);
+    } catch (err) {
+      setHomeError(err instanceof Error ? err.message : 'Home-Timeline konnte nicht geladen werden.');
+    } finally {
+      setHomeLoading(false);
+    }
+  }, [client]);
+
+  const loadMoreHome = useCallback(async () => {
+    if (!client || !homeNextMaxId || homeLoadingMore) return;
+    setHomeLoadingMore(true);
+    try {
+      const page = await client.getHomeTimeline(homeNextMaxId);
+      setHomeStatuses((prev) => {
+        const existing = new Set(prev.map((s) => s.id));
+        const unique = page.items.filter((s) => !existing.has(s.id));
+        return [...prev, ...unique];
+      });
+      setHomeNextMaxId(page.nextMaxId);
+    } finally {
+      setHomeLoadingMore(false);
+    }
+  }, [client, homeNextMaxId, homeLoadingMore]);
+
+  const loadNotifications = useCallback(async () => {
+    if (!client) return;
+    setNotifLoading(true);
+    setNotifError(null);
+    try {
+      const page = await client.getNotifications();
+      setNotifications(page.items);
+      setNotifNextMaxId(page.nextMaxId);
+    } catch (err) {
+      setNotifError(
+        err instanceof Error ? err.message : 'Mitteilungen konnten nicht geladen werden.',
+      );
+    } finally {
+      setNotifLoading(false);
+    }
+  }, [client]);
+
+  const loadMoreNotifications = useCallback(async () => {
+    if (!client || !notifNextMaxId || notifLoadingMore) return;
+    setNotifLoadingMore(true);
+    try {
+      const page = await client.getNotifications(notifNextMaxId);
+      setNotifications((prev) => {
+        const existing = new Set(prev.map((n) => n.id));
+        const unique = page.items.filter((n) => !existing.has(n.id));
+        return [...prev, ...unique];
+      });
+      setNotifNextMaxId(page.nextMaxId);
+    } finally {
+      setNotifLoadingMore(false);
+    }
+  }, [client, notifNextMaxId, notifLoadingMore]);
+
+  // Initial load on login
+  useEffect(() => {
+    if (!client) return;
+    void loadHomeTimeline();
+    void loadNotifications();
+    void client.getInstanceInfo().then(setInstanceInfo).catch(() => {});
+    if (!client.isDemo) {
+      void client
+        .verifyCredentials()
+        .then((freshAccount) => {
+          setSession((prev) => {
+            if (!prev) return prev;
+            const updated = { ...prev, account: freshAccount };
+            saveSession(updated);
+            return updated;
+          });
+        })
+        .catch(() => {});
+    }
+  }, [client, loadHomeTimeline, loadNotifications]);
+
+  // Relationships
+  const ensureRelationships = useCallback(
+    async (ids: string[]) => {
+      if (!client || ids.length === 0) return;
+      const uniqueIds = Array.from(new Set(ids));
+      try {
+        const rels = await client.getRelationships(uniqueIds);
+        setRelationships((prev) => {
+          const next = { ...prev };
+          for (const rel of rels) {
+            next[rel.id] = rel;
+          }
+          return next;
+        });
+      } catch {
+        // Non-fatal
+      }
+    },
+    [client],
+  );
+
+  const handleToggleFollow = useCallback(
+    async (accountId: string, currentlyFollowing: boolean) => {
+      if (!client) return;
+      try {
+        const updated = currentlyFollowing
+          ? await client.unfollowAccount(accountId)
+          : await client.followAccount(accountId);
+        setRelationships((prev) => ({ ...prev, [accountId]: updated }));
+        showToast(currentlyFollowing ? 'Entfolgt' : 'Du folgst diesem Account jetzt');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Aktion fehlgeschlagen');
+      }
+    },
+    [client, showToast],
+  );
+
+  // Status actions (Create, Reply, Like, Boost, Delete)
+  const handleCreateStatus = useCallback(
+    async (payload: CreateStatusPayload): Promise<Status> => {
+      if (!client) throw new Error('Nicht angemeldet');
+      const created = await client.createStatus(payload);
+      if (!payload.in_reply_to_id) {
+        setHomeStatuses((prev) => [created, ...prev]);
+        showToast('Beitrag veröffentlicht');
+      } else {
+        setHomeStatuses((prev) =>
+          patchStatusInList(prev, payload.in_reply_to_id!, (s) => ({
+            ...s,
+            replies_count: s.replies_count + 1,
+          })),
+        );
+        showToast('Antwort gesendet');
+      }
+      return created;
+    },
+    [client, showToast],
+  );
+
+  const handleToggleLike = useCallback(
+    async (target: Status) => {
+      if (!client) return;
+      const wasLiked = Boolean(target.favourited);
+      const applyPatch = (s: Status, liked: boolean, delta: number): Status => ({
+        ...s,
+        favourited: liked,
+        favourites_count: Math.max(0, s.favourites_count + delta),
+      });
+
+      setHomeStatuses((prev) =>
+        patchStatusInList(prev, target.id, (s) => applyPatch(s, !wasLiked, wasLiked ? -1 : 1)),
+      );
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.status && n.status.id === target.id
+            ? { ...n, status: applyPatch(n.status, !wasLiked, wasLiked ? -1 : 1) }
+            : n,
+        ),
+      );
+
+      try {
+        const updated = wasLiked
+          ? await client.unfavouriteStatus(target.id)
+          : await client.favouriteStatus(target.id);
+        setHomeStatuses((prev) => patchStatusInList(prev, target.id, () => updated));
+      } catch (err) {
+        // Revert on error
+        setHomeStatuses((prev) =>
+          patchStatusInList(prev, target.id, (s) => applyPatch(s, wasLiked, wasLiked ? 1 : -1)),
+        );
+        showToast(err instanceof Error ? err.message : 'Like fehlgeschlagen');
+      }
+    },
+    [client, showToast],
+  );
+
+  const handleToggleBoost = useCallback(
+    async (target: Status) => {
+      if (!client) return;
+      const wasBoosted = Boolean(target.reblogged);
+      const applyPatch = (s: Status, boosted: boolean, delta: number): Status => ({
+        ...s,
+        reblogged: boosted,
+        reblogs_count: Math.max(0, s.reblogs_count + delta),
+      });
+
+      setHomeStatuses((prev) =>
+        patchStatusInList(prev, target.id, (s) =>
+          applyPatch(s, !wasBoosted, wasBoosted ? -1 : 1),
+        ),
+      );
+      setNotifications((prev) =>
+        prev.map((n) =>
+          n.status && n.status.id === target.id
+            ? { ...n, status: applyPatch(n.status, !wasBoosted, wasBoosted ? -1 : 1) }
+            : n,
+        ),
+      );
+
+      try {
+        const updated = wasBoosted
+          ? await client.unreblogStatus(target.id)
+          : await client.reblogStatus(target.id);
+        const canonical = updated.reblog || updated;
+        setHomeStatuses((prev) => patchStatusInList(prev, target.id, () => canonical));
+      } catch (err) {
+        setHomeStatuses((prev) =>
+          patchStatusInList(prev, target.id, (s) =>
+            applyPatch(s, wasBoosted, wasBoosted ? 1 : -1),
+          ),
+        );
+        showToast(err instanceof Error ? err.message : 'Boost fehlgeschlagen');
+      }
+    },
+    [client, showToast],
+  );
+
+  const handleDeleteStatus = useCallback(
+    async (target: Status) => {
+      if (!client) return;
+      try {
+        await client.deleteStatus(target.id);
+        setHomeStatuses((prev) => prev.filter((s) => s.id !== target.id));
+        showToast('Beitrag gelöscht');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Löschen fehlgeschlagen');
+      }
+    },
+    [client, showToast],
+  );
+
+  const handleStartDemo = useCallback(() => {
+    const demo = createDemoSession();
+    saveSession(demo);
+    setSession(demo);
+    setRouteStack([{ view: 'home' }]);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    if (session) {
+      await revokeSession(session);
+    }
+    setSession(null);
+    setHomeStatuses([]);
+    setNotifications([]);
+    setRelationships({});
+    setInstanceInfo(null);
+    setRouteStack([{ view: 'home' }]);
+  }, [session]);
+
+  if (!session || !client) {
+    return (
+      <LoginView
+        onAuthenticated={(newSession) => {
+          setSession(newSession);
+          setRouteStack([{ view: 'home' }]);
+        }}
+        onStartDemo={handleStartDemo}
+        initialError={authError}
+        isExchangingCallback={isExchangingCallback}
+      />
+    );
+  }
+
+  const currentUser = session.account;
+  const maxCharacters = instanceInfo?.maxCharacters || 500;
+
+  return (
+    <div className="app-shell">
+      {/* Left Sidebar (Desktop & Tablet) */}
+      <aside className="left-sidebar" aria-label="Hauptnavigation">
+        <div className="left-sidebar-top">
+          <button
+            type="button"
+            className="brand-btn"
+            onClick={() => navigateRoot({ view: 'home' })}
+            aria-label="nit-x Startseite"
+          >
+            <BrandLogo size={30} />
+            <span className="brand-wordmark">nit-x</span>
+            {session.isDemo && <span className="brand-badge">DEMO</span>}
+          </button>
+
+          <nav className="nav-list">
+            <button
+              id="nav-home"
+              type="button"
+              className={`nav-item ${currentRoute.view === 'home' ? 'active' : ''}`}
+              onClick={() => navigateRoot({ view: 'home' })}
+            >
+              <span className="nav-icon-wrap">
+                <Home size={24} strokeWidth={currentRoute.view === 'home' ? 2.5 : 1.9} />
+              </span>
+              <span className="nav-label">Startseite</span>
+            </button>
+
+            <button
+              id="nav-search"
+              type="button"
+              className={`nav-item ${currentRoute.view === 'search' ? 'active' : ''}`}
+              onClick={() => navigateRoot({ view: 'search', query: '' })}
+            >
+              <span className="nav-icon-wrap">
+                <Search size={24} strokeWidth={currentRoute.view === 'search' ? 2.5 : 1.9} />
+              </span>
+              <span className="nav-label">Entdecken</span>
+            </button>
+
+            <button
+              id="nav-notifications"
+              type="button"
+              className={`nav-item ${currentRoute.view === 'notifications' ? 'active' : ''}`}
+              onClick={() => {
+                navigateRoot({ view: 'notifications' });
+                void loadNotifications();
+              }}
+            >
+              <span className="nav-icon-wrap">
+                <Bell
+                  size={24}
+                  strokeWidth={currentRoute.view === 'notifications' ? 2.5 : 1.9}
+                />
+                {notifications.length > 0 && currentRoute.view !== 'notifications' && (
+                  <span className="nav-unread-dot" />
+                )}
+              </span>
+              <span className="nav-label">Mitteilungen</span>
+            </button>
+
+            <button
+              id="nav-profile"
+              type="button"
+              className={`nav-item ${
+                currentRoute.view === 'profile' &&
+                currentRoute.account.id === currentUser.id
+                  ? 'active'
+                  : ''
+              }`}
+              onClick={() => navigateRoot({ view: 'profile', account: currentUser })}
+            >
+              <span className="nav-icon-wrap">
+                <User
+                  size={24}
+                  strokeWidth={
+                    currentRoute.view === 'profile' &&
+                    currentRoute.account.id === currentUser.id
+                      ? 2.5
+                      : 1.9
+                  }
+                />
+              </span>
+              <span className="nav-label">Profil</span>
+            </button>
+          </nav>
+
+          <button
+            id="sidebar-compose-btn"
+            type="button"
+            className="sidebar-post-btn"
+            onClick={() => {
+              setReplyTarget(null);
+              setComposeModalOpen(true);
+            }}
+          >
+            <span className="post-text-label">Posten</span>
+            <span className="post-icon-only">
+              <Feather size={22} />
+            </span>
+          </button>
+        </div>
+
+        <div className="sidebar-footer">
+          {canInstall && (
+            <button
+              id="pwa-install-btn"
+              type="button"
+              className="btn-outline"
+              style={{ width: '90%' }}
+              onClick={() => void promptInstall()}
+            >
+              <Download size={16} />
+              <span className="nav-label">App installieren</span>
+            </button>
+          )}
+
+          <div className="theme-switcher" role="group" aria-label="Farbschema">
+            {(['dark', 'dim', 'light'] as ThemeMode[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className={`theme-chip ${theme === mode ? 'active' : ''}`}
+                onClick={() => setTheme(mode)}
+              >
+                {mode === 'dark' ? 'Schwarz' : mode === 'dim' ? 'Dim' : 'Hell'}
+              </button>
+            ))}
+          </div>
+
+          <div className="account-pill">
+            <button
+              type="button"
+              style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, textAlign: 'left' }}
+              onClick={() => navigateRoot({ view: 'profile', account: currentUser })}
+            >
+              <img
+                src={currentUser.avatar}
+                alt={getDisplayName(currentUser)}
+                className="avatar"
+              />
+              <div className="account-pill-info">
+                <div className="account-pill-name">{getDisplayName(currentUser)}</div>
+                <div className="account-pill-handle">@{currentUser.acct}</div>
+              </div>
+            </button>
+
+            <button
+              id="logout-btn"
+              type="button"
+              className="logout-icon-btn"
+              onClick={() => void handleLogout()}
+              aria-label="Abmelden"
+              title="Abmelden"
+            >
+              <LogOut size={18} />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Center Column */}
+      <main className="center-column">
+        {currentRoute.view === 'home' && (
+          <HomeView
+            currentUser={currentUser}
+            maxCharacters={maxCharacters}
+            statuses={homeStatuses}
+            loading={homeLoading}
+            loadingMore={homeLoadingMore}
+            hasMore={Boolean(homeNextMaxId)}
+            error={homeError}
+            onRefresh={() => void loadHomeTimeline()}
+            onLoadMore={() => void loadMoreHome()}
+            onCreatePost={async (payload) => {
+              await handleCreateStatus(payload);
+            }}
+            onReply={(st) => {
+              setReplyTarget(st);
+              setComposeModalOpen(true);
+            }}
+            onToggleLike={handleToggleLike}
+            onToggleBoost={handleToggleBoost}
+            onDelete={handleDeleteStatus}
+            onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
+            onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
+          />
+        )}
+
+        {currentRoute.view === 'notifications' && (
+          <NotificationsView
+            currentUser={currentUser}
+            notifications={notifications}
+            loading={notifLoading}
+            loadingMore={notifLoadingMore}
+            hasMore={Boolean(notifNextMaxId)}
+            error={notifError}
+            onRefresh={() => void loadNotifications()}
+            onLoadMore={() => void loadMoreNotifications()}
+            onReply={(st) => {
+              setReplyTarget(st);
+              setComposeModalOpen(true);
+            }}
+            onToggleLike={handleToggleLike}
+            onToggleBoost={handleToggleBoost}
+            onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
+            onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
+          />
+        )}
+
+        {currentRoute.view === 'search' && (
+          <SearchView
+            client={client}
+            currentUser={currentUser}
+            initialQuery={currentRoute.query}
+            relationships={relationships}
+            onEnsureRelationships={ensureRelationships}
+            onToggleFollow={handleToggleFollow}
+            onReply={(st) => {
+              setReplyTarget(st);
+              setComposeModalOpen(true);
+            }}
+            onToggleLike={handleToggleLike}
+            onToggleBoost={handleToggleBoost}
+            onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
+            onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
+          />
+        )}
+
+        {currentRoute.view === 'profile' && (
+          <ProfileView
+            client={client}
+            account={currentRoute.account}
+            currentUser={currentUser}
+            relationship={relationships[currentRoute.account.id]}
+            onBack={goBack}
+            onEnsureRelationships={ensureRelationships}
+            onToggleFollow={handleToggleFollow}
+            onReply={(st) => {
+              setReplyTarget(st);
+              setComposeModalOpen(true);
+            }}
+            onToggleLike={handleToggleLike}
+            onToggleBoost={handleToggleBoost}
+            onDelete={handleDeleteStatus}
+            onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
+            onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
+          />
+        )}
+
+        {currentRoute.view === 'thread' && (
+          <ThreadView
+            client={client}
+            status={currentRoute.status}
+            currentUser={currentUser}
+            maxCharacters={maxCharacters}
+            onBack={goBack}
+            onReplySubmit={handleCreateStatus}
+            onReplyModal={(st) => {
+              setReplyTarget(st);
+              setComposeModalOpen(true);
+            }}
+            onToggleLike={handleToggleLike}
+            onToggleBoost={handleToggleBoost}
+            onDelete={handleDeleteStatus}
+            onOpenThread={(st) => pushRoute({ view: 'thread', status: st })}
+            onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
+          />
+        )}
+      </main>
+
+      {/* Right Sidebar (Desktop) */}
+      <RightSidebar
+        client={client}
+        currentUser={currentUser}
+        instanceInfo={instanceInfo}
+        relationships={relationships}
+        onEnsureRelationships={ensureRelationships}
+        onToggleFollow={handleToggleFollow}
+        onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
+        onOpenFullSearch={(query) => navigateRoot({ view: 'search', query })}
+      />
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="mobile-nav" aria-label="Mobile Navigation">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${currentRoute.view === 'home' ? 'active' : ''}`}
+          onClick={() => navigateRoot({ view: 'home' })}
+          aria-label="Startseite"
+        >
+          <Home size={24} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${currentRoute.view === 'search' ? 'active' : ''}`}
+          onClick={() => navigateRoot({ view: 'search', query: '' })}
+          aria-label="Suchen"
+        >
+          <Search size={24} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${currentRoute.view === 'notifications' ? 'active' : ''}`}
+          onClick={() => navigateRoot({ view: 'notifications' })}
+          aria-label="Mitteilungen"
+        >
+          <Bell size={24} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${
+            currentRoute.view === 'profile' && currentRoute.account.id === currentUser.id
+              ? 'active'
+              : ''
+          }`}
+          onClick={() => navigateRoot({ view: 'profile', account: currentUser })}
+          aria-label="Profil"
+        >
+          <User size={24} />
+        </button>
+      </nav>
+
+      {/* Mobile Floating Compose Button */}
+      <button
+        type="button"
+        className="mobile-fab"
+        onClick={() => {
+          setReplyTarget(null);
+          setComposeModalOpen(true);
+        }}
+        aria-label="Neuen Beitrag verfassen"
+      >
+        <Feather size={22} />
+      </button>
+
+      {/* Compose / Reply Modal */}
+      {composeModalOpen && (
+        <ComposeModal
+          currentUser={currentUser}
+          maxCharacters={maxCharacters}
+          replyTo={replyTarget}
+          onClose={() => {
+            setComposeModalOpen(false);
+            setReplyTarget(null);
+          }}
+          onSubmit={async (payload) => {
+            await handleCreateStatus(payload);
+          }}
+        />
+      )}
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
