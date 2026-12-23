@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Download,
@@ -82,6 +82,7 @@ export function App() {
 
   // Home timeline state
   const [homeStatuses, setHomeStatuses] = useState<Status[]>([]);
+  const [pendingHomeStatuses, setPendingHomeStatuses] = useState<Status[]>([]);
   const [homeNextMaxId, setHomeNextMaxId] = useState<string | null>(null);
   const [homeLoading, setHomeLoading] = useState(false);
   const [homeLoadingMore, setHomeLoadingMore] = useState(false);
@@ -89,6 +90,7 @@ export function App() {
 
   // Notifications state
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [notifNextMaxId, setNotifNextMaxId] = useState<string | null>(null);
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifLoadingMore, setNotifLoadingMore] = useState(false);
@@ -204,6 +206,7 @@ export function App() {
     try {
       const page = await client.getHomeTimeline();
       setHomeStatuses(page.items);
+      setPendingHomeStatuses([]);
       setHomeNextMaxId(page.nextMaxId);
     } catch (err) {
       setHomeError(err instanceof Error ? err.message : 'Home-Timeline konnte nicht geladen werden.');
@@ -211,6 +214,18 @@ export function App() {
       setHomeLoading(false);
     }
   }, [client]);
+
+  const handleShowNewPosts = useCallback(() => {
+    setPendingHomeStatuses((pending) => {
+      if (pending.length === 0) return pending;
+      setHomeStatuses((prev) => {
+        const existing = new Set(prev.map((s) => s.id));
+        const unique = pending.filter((s) => !existing.has(s.id));
+        return [...unique, ...prev];
+      });
+      return [];
+    });
+  }, []);
 
   const loadMoreHome = useCallback(async () => {
     if (!client || !homeNextMaxId || homeLoadingMore) return;
@@ -281,6 +296,105 @@ export function App() {
         .catch(() => {});
     }
   }, [client, loadHomeTimeline, loadNotifications]);
+
+  // Keep refs in sync for gentle background polling without recreating intervals
+  const latestHomeIdRef = useRef<string | undefined>(undefined);
+  const latestNotifIdRef = useRef<string | undefined>(undefined);
+  const currentViewRef = useRef<Route['view']>(currentRoute.view);
+  const lastPollAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    latestHomeIdRef.current = pendingHomeStatuses[0]?.id || homeStatuses[0]?.id;
+  }, [pendingHomeStatuses, homeStatuses]);
+
+  useEffect(() => {
+    latestNotifIdRef.current = notifications[0]?.id;
+  }, [notifications]);
+
+  useEffect(() => {
+    currentViewRef.current = currentRoute.view;
+  }, [currentRoute.view]);
+
+  // Tab-aware background polling (every 60s, paused when tab is hidden)
+  useEffect(() => {
+    if (!client || client.isDemo) return;
+
+    const POLL_INTERVAL_MS = 60_000;
+    const MIN_VISIBILITY_GAP_MS = 30_000;
+    let cancelled = false;
+    let inFlight = false;
+
+    async function pollUpdates() {
+      if (cancelled || inFlight || document.visibilityState !== 'visible') return;
+      if (!client) return;
+
+      const sinceHomeId = latestHomeIdRef.current;
+      const sinceNotifId = latestNotifIdRef.current;
+      if (!sinceHomeId && !sinceNotifId) return;
+
+      inFlight = true;
+      lastPollAtRef.current = Date.now();
+      try {
+        const [homeRes, notifRes] = await Promise.allSettled([
+          sinceHomeId
+            ? client.getHomeTimeline(undefined, 20, sinceHomeId)
+            : Promise.resolve(null),
+          sinceNotifId
+            ? client.getNotifications(undefined, undefined, 25, sinceNotifId)
+            : Promise.resolve(null),
+        ]);
+
+        if (cancelled) return;
+
+        if (homeRes.status === 'fulfilled' && homeRes.value && homeRes.value.items.length > 0) {
+          const freshItems = homeRes.value.items;
+          setPendingHomeStatuses((prevPending) => {
+            const existingIds = new Set(prevPending.map((s) => s.id));
+            const uniqueFresh = freshItems.filter((s) => !existingIds.has(s.id));
+            return uniqueFresh.length > 0 ? [...uniqueFresh, ...prevPending] : prevPending;
+          });
+        }
+
+        if (
+          notifRes.status === 'fulfilled' &&
+          notifRes.value &&
+          notifRes.value.items.length > 0
+        ) {
+          const freshNotifs = notifRes.value.items;
+          setNotifications((prevNotifs) => {
+            const existingIds = new Set(prevNotifs.map((n) => n.id));
+            const uniqueFresh = freshNotifs.filter((n) => !existingIds.has(n.id));
+            if (uniqueFresh.length > 0 && currentViewRef.current !== 'notifications') {
+              setUnreadNotifCount((c) => c + uniqueFresh.length);
+            }
+            return uniqueFresh.length > 0 ? [...uniqueFresh, ...prevNotifs] : prevNotifs;
+          });
+        }
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    const intervalId = window.setInterval(() => {
+      void pollUpdates();
+    }, POLL_INTERVAL_MS);
+
+    function handleVisibilityChange() {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastPollAtRef.current >= MIN_VISIBILITY_GAP_MS
+      ) {
+        void pollUpdates();
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [client]);
 
   // Relationships
   const ensureRelationships = useCallback(
@@ -446,7 +560,9 @@ export function App() {
     }
     setSession(null);
     setHomeStatuses([]);
+    setPendingHomeStatuses([]);
     setNotifications([]);
+    setUnreadNotifCount(0);
     setRelationships({});
     setInstanceInfo(null);
     setRouteStack([{ view: 'home' }]);
@@ -515,6 +631,7 @@ export function App() {
               type="button"
               className={`nav-item ${currentRoute.view === 'notifications' ? 'active' : ''}`}
               onClick={() => {
+                setUnreadNotifCount(0);
                 navigateRoot({ view: 'notifications' });
                 void loadNotifications();
               }}
@@ -524,8 +641,10 @@ export function App() {
                   size={24}
                   strokeWidth={currentRoute.view === 'notifications' ? 2.5 : 1.9}
                 />
-                {notifications.length > 0 && currentRoute.view !== 'notifications' && (
-                  <span className="nav-unread-dot" />
+                {unreadNotifCount > 0 && currentRoute.view !== 'notifications' && (
+                  <span className="nav-unread-badge">
+                    {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+                  </span>
                 )}
               </span>
               <span className="nav-label">Mitteilungen</span>
@@ -638,11 +757,13 @@ export function App() {
             currentUser={currentUser}
             maxCharacters={maxCharacters}
             statuses={homeStatuses}
+            pendingNewCount={pendingHomeStatuses.length}
             loading={homeLoading}
             loadingMore={homeLoadingMore}
             hasMore={Boolean(homeNextMaxId)}
             error={homeError}
             onRefresh={() => void loadHomeTimeline()}
+            onShowNewPosts={handleShowNewPosts}
             onLoadMore={() => void loadMoreHome()}
             onCreatePost={async (payload) => {
               await handleCreateStatus(payload);
@@ -774,10 +895,21 @@ export function App() {
         <button
           type="button"
           className={`mobile-nav-btn ${currentRoute.view === 'notifications' ? 'active' : ''}`}
-          onClick={() => navigateRoot({ view: 'notifications' })}
+          onClick={() => {
+            setUnreadNotifCount(0);
+            navigateRoot({ view: 'notifications' });
+            void loadNotifications();
+          }}
           aria-label="Mitteilungen"
         >
-          <Bell size={24} />
+          <span className="nav-icon-wrap">
+            <Bell size={24} />
+            {unreadNotifCount > 0 && currentRoute.view !== 'notifications' && (
+              <span className="nav-unread-badge">
+                {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+              </span>
+            )}
+          </span>
         </button>
         <button
           type="button"

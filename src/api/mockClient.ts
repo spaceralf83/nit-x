@@ -335,13 +335,22 @@ export class DemoClient implements FediverseClient {
     };
   }
 
-  async getHomeTimeline(maxId?: string): Promise<PageResult<Status>> {
-    if (maxId) return { items: [], nextMaxId: null };
+  async getHomeTimeline(
+    maxId?: string,
+    _limit?: number,
+    sinceId?: string,
+  ): Promise<PageResult<Status>> {
+    if (maxId || sinceId) return { items: [], nextMaxId: null };
     return { items: structuredClone(this.statuses), nextMaxId: null };
   }
 
-  async getNotifications(maxId?: string, types?: string[]): Promise<PageResult<Notification>> {
-    if (maxId) return { items: [], nextMaxId: null };
+  async getNotifications(
+    maxId?: string,
+    types?: string[],
+    _limit?: number,
+    sinceId?: string,
+  ): Promise<PageResult<Notification>> {
+    if (maxId || sinceId) return { items: [], nextMaxId: null };
     let list = this.notifications;
     if (types && types.length > 0) {
       list = list.filter((n) => types.includes(n.type));

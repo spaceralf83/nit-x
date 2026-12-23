@@ -7,11 +7,13 @@ interface HomeViewProps {
   currentUser: Account;
   maxCharacters: number;
   statuses: Status[];
+  pendingNewCount: number;
   loading: boolean;
   loadingMore: boolean;
   hasMore: boolean;
   error: string | null;
   onRefresh: () => void;
+  onShowNewPosts: () => void;
   onLoadMore: () => void;
   onCreatePost: (payload: CreateStatusPayload) => Promise<void>;
   onReply: (status: Status) => void;
@@ -26,11 +28,13 @@ export function HomeView({
   currentUser,
   maxCharacters,
   statuses,
+  pendingNewCount,
   loading,
   loadingMore,
   hasMore,
   error,
   onRefresh,
+  onShowNewPosts,
   onLoadMore,
   onCreatePost,
   onReply,
@@ -65,6 +69,19 @@ export function HomeView({
         maxCharacters={maxCharacters}
         onSubmit={onCreatePost}
       />
+
+      {pendingNewCount > 0 && (
+        <button
+          id="show-new-posts-banner"
+          type="button"
+          className="new-posts-banner"
+          onClick={onShowNewPosts}
+        >
+          {pendingNewCount === 1
+            ? '1 neuen Beitrag anzeigen'
+            : `${pendingNewCount} neue Beiträge anzeigen`}
+        </button>
+      )}
 
       {error && (
         <div style={{ padding: 16 }}>

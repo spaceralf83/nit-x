@@ -16,11 +16,16 @@ export interface FediverseClient {
   readonly isDemo: boolean;
   verifyCredentials(): Promise<Account>;
   getInstanceInfo(): Promise<InstanceInfo>;
-  getHomeTimeline(maxId?: string, limit?: number): Promise<PageResult<Status>>;
+  getHomeTimeline(
+    maxId?: string,
+    limit?: number,
+    sinceId?: string,
+  ): Promise<PageResult<Status>>;
   getNotifications(
     maxId?: string,
     types?: string[],
     limit?: number,
+    sinceId?: string,
   ): Promise<PageResult<Notification>>;
   search(
     query: string,
@@ -148,9 +153,14 @@ export class MastodonClient implements FediverseClient {
     }
   }
 
-  async getHomeTimeline(maxId?: string, limit = 20): Promise<PageResult<Status>> {
+  async getHomeTimeline(
+    maxId?: string,
+    limit = 20,
+    sinceId?: string,
+  ): Promise<PageResult<Status>> {
     const params = new URLSearchParams({ limit: String(limit) });
     if (maxId) params.set('max_id', maxId);
+    if (sinceId) params.set('since_id', sinceId);
     const { data, response } = await this.request<Status[]>(
       `/api/v1/timelines/home?${params.toString()}`,
     );
@@ -164,9 +174,11 @@ export class MastodonClient implements FediverseClient {
     maxId?: string,
     types?: string[],
     limit = 25,
+    sinceId?: string,
   ): Promise<PageResult<Notification>> {
     const params = new URLSearchParams({ limit: String(limit) });
     if (maxId) params.set('max_id', maxId);
+    if (sinceId) params.set('since_id', sinceId);
     if (types && types.length > 0) {
       for (const t of types) {
         params.append('types[]', t);
