@@ -1986,6 +1986,10 @@ select {
     display: none;
   }
 
+  .home-composer {
+    display: none;
+  }
+
   .center-column {
     border-left: none;
     border-right: none;

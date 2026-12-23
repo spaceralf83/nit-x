@@ -69,13 +69,15 @@ export function HomeView({
         </div>
       </header>
 
-      <Composer
-        client={client}
-        currentUser={currentUser}
-        maxCharacters={maxCharacters}
-        knownHashtags={knownHashtags}
-        onSubmit={onCreatePost}
-      />
+      <div className="home-composer">
+        <Composer
+          client={client}
+          currentUser={currentUser}
+          maxCharacters={maxCharacters}
+          knownHashtags={knownHashtags}
+          onSubmit={onCreatePost}
+        />
+      </div>
 
       {pendingNewCount > 0 && (
         <button
