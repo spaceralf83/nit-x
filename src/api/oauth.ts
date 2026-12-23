@@ -2,7 +2,53 @@ import type { Account, AuthSession, OAuthAppRegistration } from '../types/mastod
 
 const SESSION_STORAGE_KEY = 'nitx_auth_session_v1';
 const PENDING_OAUTH_KEY = 'nitx_pending_oauth_v1';
+const APP_CACHE_KEY = 'nitx_oauth_apps_v1';
 const OAUTH_SCOPES = 'read write follow';
+
+function getAppCacheKey(instanceUrl: string, redirectUri: string): string {
+  return `${instanceUrl}|${redirectUri}`;
+}
+
+function loadCachedApp(
+  instanceUrl: string,
+  redirectUri: string,
+): OAuthAppRegistration | null {
+  try {
+    const raw = localStorage.getItem(APP_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, OAuthAppRegistration>;
+    return map[getAppCacheKey(instanceUrl, redirectUri)] || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedApp(
+  instanceUrl: string,
+  redirectUri: string,
+  app: OAuthAppRegistration,
+): void {
+  try {
+    const raw = localStorage.getItem(APP_CACHE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, OAuthAppRegistration>) : {};
+    map[getAppCacheKey(instanceUrl, redirectUri)] = app;
+    localStorage.setItem(APP_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Non-fatal
+  }
+}
+
+function clearCachedApp(instanceUrl: string, redirectUri: string): void {
+  try {
+    const raw = localStorage.getItem(APP_CACHE_KEY);
+    if (!raw) return;
+    const map = JSON.parse(raw) as Record<string, OAuthAppRegistration>;
+    delete map[getAppCacheKey(instanceUrl, redirectUri)];
+    localStorage.setItem(APP_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Non-fatal
+  }
+}
 
 export interface PendingOAuthState {
   instanceUrl: string;
@@ -26,7 +72,7 @@ export function normalizeInstanceUrl(raw: string): string {
   } catch {
     throw new Error('Ungültige Server-URL. Beispiel: https://gts.example.org');
   }
-  if (!parsed.hostname || !parsed.hostname.includes('.') && parsed.hostname !== 'localhost') {
+  if (!parsed.hostname || (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost')) {
     throw new Error('Bitte gib eine gültige Domain oder localhost ein.');
   }
   return `${parsed.protocol}//${parsed.host}`;
@@ -63,6 +109,11 @@ export async function registerOAuthApp(
   instanceUrl: string,
   redirectUri: string,
 ): Promise<OAuthAppRegistration> {
+  const cached = loadCachedApp(instanceUrl, redirectUri);
+  if (cached?.client_id && cached?.client_secret) {
+    return cached;
+  }
+
   const response = await fetch(`${instanceUrl}/api/v1/apps`, {
     method: 'POST',
     headers: {
@@ -78,6 +129,13 @@ export async function registerOAuthApp(
   });
 
   if (!response.ok) {
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('Retry-After');
+      const hint = retryAfter ? ` (Retry-After: ${retryAfter}s)` : '';
+      throw new Error(
+        `Server-Rate-Limit erreicht (429)${hint}. Bitte warte 1–5 Minuten, bis GoToSocial das Limit-Fenster zurücksetzt, und versuche es dann erneut.`,
+      );
+    }
     const text = await response.text().catch(() => '');
     throw new Error(
       `App-Registrierung fehlgeschlagen (${response.status}). Prüfe Domain & CORS-Konfiguration des Servers. ${text}`.trim(),
@@ -88,6 +146,7 @@ export async function registerOAuthApp(
   if (!data.client_id || !data.client_secret) {
     throw new Error('Server hat keine gültige client_id / client_secret zurückgegeben.');
   }
+  saveCachedApp(instanceUrl, redirectUri, data);
   return data;
 }
 
@@ -185,6 +244,14 @@ export async function exchangeCodeForSession(
 
   if (!tokenRes.ok) {
     const errText = await tokenRes.text().catch(() => '');
+    if (tokenRes.status === 401 || errText.includes('invalid_client')) {
+      clearCachedApp(pending.instanceUrl, pending.redirectUri);
+    }
+    if (tokenRes.status === 429) {
+      throw new Error(
+        'Server-Rate-Limit erreicht (429). Bitte warte 1–5 Minuten und melde dich dann erneut an.',
+      );
+    }
     throw new Error(`Token-Austausch fehlgeschlagen (${tokenRes.status}): ${errText}`);
   }
 
