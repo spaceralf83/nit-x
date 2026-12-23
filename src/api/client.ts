@@ -61,7 +61,7 @@ export class MastodonClient implements FediverseClient {
   readonly isDemo = false;
   private readonly accessToken: string;
 
-  constructor(session: AuthSession) {
+  constructor(session: Pick<AuthSession, 'instanceUrl' | 'accessToken'>) {
     this.instanceUrl = session.instanceUrl.replace(/\/+$/, '');
     this.accessToken = session.accessToken;
   }

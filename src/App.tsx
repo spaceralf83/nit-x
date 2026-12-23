@@ -167,10 +167,19 @@ export function App() {
     };
   }, []);
 
+  const sessionInstanceUrl = session?.instanceUrl;
+  const sessionAccessToken = session?.accessToken;
+  const sessionIsDemo = session?.isDemo;
+
   const client: FediverseClient | null = useMemo(() => {
-    if (!session) return null;
-    return session.isDemo ? new DemoClient() : new MastodonClient(session);
-  }, [session]);
+    if (!sessionInstanceUrl || !sessionAccessToken) return null;
+    return sessionIsDemo
+      ? new DemoClient()
+      : new MastodonClient({
+          instanceUrl: sessionInstanceUrl,
+          accessToken: sessionAccessToken,
+        });
+  }, [sessionInstanceUrl, sessionAccessToken, sessionIsDemo]);
 
   // Navigation helpers
   const navigateRoot = useCallback((next: Route) => {
