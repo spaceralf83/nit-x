@@ -31,3 +31,72 @@ npm run preview
 ## Hinweis für GoToSocial
 
 Stelle sicher, dass deine GoToSocial-Instanz per HTTPS (oder lokal mit erlaubter Redirect-URI) erreichbar ist. Falls deine lokale Test-Instanz keinen Redirect auf `http://localhost:5173/oauth/callback` zulässt, aktiviere auf dem Login-Screen einfach die Option **„Manueller OAuth2-Code (OOB)“**.
+
+## Deployment (Caddy & Nginx)
+
+Da **nit-x** eine reine statische Single-Page-Application (SPA) ohne eigenes Backend ist, wird keine eigene `systemd`-Unit benötigt. Nach `npm run build` reicht es, den Inhalt des Ordners `dist/` über einen Webserver (z. B. Caddy oder Nginx) per **HTTPS** auszuliefern.
+
+> **Wichtig:**
+> - **HTTPS** ist Voraussetzung für die PWA-Installation und den Service Worker.
+> - Ein **SPA-Fallback auf `/index.html`** ist erforderlich, damit der OAuth2-Redirect auf `/oauth/callback` korrekt verarbeitet wird.
+
+### 1. Build erstellen und auf den Server kopieren
+
+```bash
+npm install
+npm run build
+sudo mkdir -p /var/www/nit-x
+sudo cp -r dist/* /var/www/nit-x/
+```
+
+### 2a. Betrieb mit Caddy
+
+```caddy
+nit-x.deine-domain.de {
+    root * /var/www/nit-x
+    encode gzip zstd
+    try_files {path} /index.html
+    file_server
+}
+```
+
+Caddy kümmert sich automatisch um das TLS-Zertifikat (Let's Encrypt).
+
+### 2b. Betrieb mit Nginx
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name nit-x.deine-domain.de;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name nit-x.deine-domain.de;
+
+    # TLS-Zertifikate (z. B. via Certbot / Let's Encrypt)
+    ssl_certificate     /etc/letsencrypt/live/nit-x.deine-domain.de/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nit-x.deine-domain.de/privkey.pem;
+
+    root /var/www/nit-x;
+    index index.html;
+
+    # SPA-Fallback (wichtig für /oauth/callback)
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Service Worker und Manifest nicht aggressiv cachen
+    location = /sw.js {
+        add_header Cache-Control "no-cache";
+    }
+
+    location = /manifest.webmanifest {
+        add_header Cache-Control "no-cache";
+    }
+}
+```
+
