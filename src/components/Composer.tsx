@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -32,6 +34,7 @@ interface ComposerProps {
   placeholder?: string;
   submitLabel?: string;
   autoFocus?: boolean;
+  constrainHeight?: boolean;
   onSubmit: (payload: CreateStatusPayload) => Promise<void>;
 }
 
@@ -51,10 +54,12 @@ export function Composer({
   placeholder = 'Was passiert gerade?',
   submitLabel = 'Posten',
   autoFocus = false,
+  constrainHeight = false,
   onSubmit,
 }: ComposerProps) {
   const initialMention =
     replyTo && replyTo.account.id !== currentUser.id ? `@${replyTo.account.acct} ` : '';
+  const minHeight = replyTo ? 80 : 60;
 
   const [text, setText] = useState(initialMention);
   const [cursorPos, setCursorPos] = useState(initialMention.length);
@@ -65,6 +70,7 @@ export function Composer({
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [animateHeight, setAnimateHeight] = useState(false);
 
   // Hashtag autocomplete state
   const [remoteTags, setRemoteTags] = useState<StatusTag[]>([]);
@@ -73,6 +79,89 @@ export function Composer({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
+  const lastMeasuredWidthRef = useRef<number>(0);
+
+  const syncTextareaHeight = useCallback(() => {
+    const textarea = textareaRef.current;
+    const shell = shellRef.current;
+    const mirror = mirrorRef.current;
+    if (!textarea || !shell || !mirror) return;
+
+    const rawMirrorHeight = Math.ceil(mirror.scrollHeight);
+    const maxAllowed = constrainHeight
+      ? Math.max(minHeight, Math.floor(window.innerHeight * 0.48))
+      : Infinity;
+
+    let nextHeight = Math.max(minHeight, rawMirrorHeight);
+    let isCapped = false;
+
+    if (nextHeight > maxAllowed) {
+      nextHeight = maxAllowed;
+      isCapped = true;
+    }
+
+    // Update the textarea height immediately without CSS transitions so the browser
+    // never scrolls top lines upward while the outer shell animates smoothly.
+    textarea.style.height = `${nextHeight}px`;
+    textarea.style.overflowY = isCapped ? 'auto' : 'hidden';
+
+    if (!isCapped && textarea.scrollHeight > nextHeight) {
+      nextHeight = textarea.scrollHeight;
+      textarea.style.height = `${nextHeight}px`;
+    }
+
+    if (!isCapped) {
+      textarea.scrollTop = 0;
+    }
+
+    shell.style.height = `${nextHeight}px`;
+  }, [constrainHeight, minHeight]);
+
+  useLayoutEffect(() => {
+    syncTextareaHeight();
+  }, [text, syncTextareaHeight]);
+
+  useEffect(() => {
+    const frameId = window.requestAnimationFrame(() => {
+      setAnimateHeight(true);
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, []);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+
+    lastMeasuredWidthRef.current = shell.clientWidth;
+
+    const handleWindowResize = () => {
+      if (constrainHeight) {
+        syncTextareaHeight();
+      }
+    };
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const nextWidth = Math.round(entry.contentRect.width);
+        if (nextWidth !== lastMeasuredWidthRef.current) {
+          lastMeasuredWidthRef.current = nextWidth;
+          syncTextareaHeight();
+        }
+      });
+      observer.observe(shell);
+    }
+
+    window.addEventListener('resize', handleWindowResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', handleWindowResize);
+    };
+  }, [constrainHeight, syncTextareaHeight]);
 
   const activeToken: ActiveHashtagToken | null = useMemo(
     () => getActiveHashtagAtCursor(text, cursorPos),
@@ -269,26 +358,42 @@ export function Composer({
         )}
 
         <div className="composer-input-wrap">
-          <textarea
-            ref={textareaRef}
-            className="composer-textarea"
-            placeholder={placeholder}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setCursorPos(e.target.selectionStart ?? e.target.value.length);
-              setDismissedTokenKey(null);
-              setHighlightedIndex(0);
+          <div
+            ref={shellRef}
+            className={`composer-textarea-shell ${animateHeight ? 'is-animated' : ''}`}
+            onScroll={(e) => {
+              e.currentTarget.scrollTop = 0;
             }}
-            onClick={(e) => syncCursorFromElement(e.currentTarget)}
-            onKeyUp={(e) => syncCursorFromElement(e.currentTarget)}
-            onKeyDown={handleKeyDown}
-            rows={replyTo ? 3 : 2}
-            autoFocus={autoFocus}
-            aria-label={replyTo ? 'Antwort verfassen' : 'Neuen Beitrag verfassen'}
-            aria-autocomplete={showSuggestionsPopover ? 'list' : 'none'}
-            aria-expanded={showSuggestionsPopover}
-          />
+          >
+            <textarea
+              ref={textareaRef}
+              className="composer-textarea"
+              placeholder={placeholder}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setCursorPos(e.target.selectionStart ?? e.target.value.length);
+                setDismissedTokenKey(null);
+                setHighlightedIndex(0);
+              }}
+              onClick={(e) => syncCursorFromElement(e.currentTarget)}
+              onKeyUp={(e) => syncCursorFromElement(e.currentTarget)}
+              onKeyDown={handleKeyDown}
+              rows={replyTo ? 3 : 2}
+              autoFocus={autoFocus}
+              aria-label={replyTo ? 'Antwort verfassen' : 'Neuen Beitrag verfassen'}
+              aria-autocomplete={showSuggestionsPopover ? 'list' : 'none'}
+              aria-expanded={showSuggestionsPopover}
+            />
+          </div>
+
+          <div
+            ref={mirrorRef}
+            className="composer-textarea-mirror"
+            aria-hidden="true"
+          >
+            {text ? `${text}\u200b` : '\u200b'}
+          </div>
 
           {showSuggestionsPopover && (
             <div

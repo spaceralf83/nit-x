@@ -705,20 +705,61 @@ select {
   border-color: var(--accent);
 }
 
-.composer-textarea {
+.composer-textarea-shell {
+  position: relative;
+  overflow: hidden;
+  overflow: clip;
+}
+
+.composer-textarea-shell.is-animated {
+  transition: height 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.composer-textarea,
+.composer-textarea-mirror {
+  display: block;
   width: 100%;
-  background: transparent;
+  margin: 0;
+  padding: 2px 0;
   border: none;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+.composer-textarea {
+  background: transparent;
   outline: none;
   resize: none;
-  font-size: 18px;
-  line-height: 1.45;
+  overflow: hidden;
   min-height: 60px;
   color: var(--text-primary);
 }
 
+.composer-textarea-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+  user-select: none;
+}
+
 .composer-textarea::placeholder {
   color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-textarea-shell.is-animated {
+    transition: none;
+  }
 }
 
 .composer-toolbar {

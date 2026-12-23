@@ -91,6 +91,7 @@ export function ComposeModal({
           placeholder={replyTo ? 'Deine Antwort posten…' : 'Was passiert gerade?'}
           submitLabel={replyTo ? 'Antworten' : 'Posten'}
           autoFocus
+          constrainHeight
           onSubmit={async (payload) => {
             await onSubmit(payload);
             onClose();
