@@ -55,6 +55,8 @@ sudo cp -r dist/* /var/www/nit-x/
 nit-x.deine-domain.de {
     root * /var/www/nit-x
     encode gzip zstd
+    header /sw.js Cache-Control "no-cache"
+    header /manifest.webmanifest Cache-Control "no-cache"
     try_files {path} /index.html
     file_server
 }

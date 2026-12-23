@@ -1590,6 +1590,24 @@ select {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
+.update-banner {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  padding: 10px 14px;
+  border-radius: 9999px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-popover);
+}
+
 /* ===========================
    Mobile Bottom Bar & FAB
    =========================== */

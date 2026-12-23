@@ -9,6 +9,7 @@ import {
   User,
 } from 'lucide-react';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import { usePwaUpdate } from './hooks/usePwaUpdate';
 import { MastodonClient, type FediverseClient } from './api/client';
 import { createDemoSession, DemoClient } from './api/mockClient';
 import {
@@ -114,6 +115,7 @@ export function App() {
   }, []);
 
   const { canInstall, promptInstall } = usePwaInstall();
+  const { updateReady, applyUpdate } = usePwaUpdate();
 
   // Apply theme to <html> and sync PWA theme-color
   useEffect(() => {
@@ -952,6 +954,20 @@ export function App() {
             await handleCreateStatus(payload);
           }}
         />
+      )}
+
+      {updateReady && (
+        <div className="update-banner" role="status" aria-live="polite">
+          <span>Neue Version von nit-x verfügbar</span>
+          <button
+            type="button"
+            className="btn-solid"
+            style={{ height: 30, padding: '0 12px', fontSize: 13 }}
+            onClick={applyUpdate}
+          >
+            Jetzt aktualisieren
+          </button>
+        </div>
       )}
 
       {toast && (
