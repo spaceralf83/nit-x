@@ -21,6 +21,7 @@ import {
 } from './api/oauth';
 import { BrandLogo } from './components/BrandLogo';
 import { ComposeModal } from './components/ComposeModal';
+import { FollowListView, type FollowListTab } from './components/FollowListView';
 import { HomeView } from './components/HomeView';
 import { LoginView } from './components/LoginView';
 import { NotificationsView } from './components/NotificationsView';
@@ -36,8 +37,10 @@ import type {
   Notification,
   Relationship,
   Status,
+  UpdateProfilePayload,
 } from './types/mastodon';
 import { getDisplayName } from './utils/format';
+import { extractHashtagsFromStatuses } from './utils/hashtags';
 
 type ThemeMode = 'dark' | 'dim' | 'light';
 
@@ -46,6 +49,7 @@ type Route =
   | { view: 'notifications' }
   | { view: 'search'; query: string }
   | { view: 'profile'; account: Account }
+  | { view: 'follows'; account: Account; tab: FollowListTab }
   | { view: 'thread'; status: Status };
 
 const THEME_STORAGE_KEY = 'nitx_theme_v1';
@@ -435,6 +439,57 @@ export function App() {
     [client, showToast],
   );
 
+  const handleToggleNotify = useCallback(
+    async (accountId: string, currentlyNotifying: boolean) => {
+      if (!client) return;
+      try {
+        const updated = await client.setAccountNotify(accountId, !currentlyNotifying);
+        setRelationships((prev) => ({ ...prev, [accountId]: updated }));
+        showToast(
+          !currentlyNotifying
+            ? 'Mitteilungen für neue Beiträge aktiviert'
+            : 'Mitteilungen für neue Beiträge deaktiviert',
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Einstellung fehlgeschlagen');
+      }
+    },
+    [client, showToast],
+  );
+
+  const handleUpdateProfile = useCallback(
+    async (payload: UpdateProfilePayload): Promise<Account> => {
+      if (!client) throw new Error('Nicht angemeldet');
+      const updated = await client.updateCredentials(payload);
+      setSession((prev) => {
+        if (!prev) return prev;
+        const nextSession = { ...prev, account: updated };
+        saveSession(nextSession);
+        return nextSession;
+      });
+      setHomeStatuses((prev) =>
+        prev.map((st) => ({
+          ...st,
+          account: st.account.id === updated.id ? updated : st.account,
+          reblog:
+            st.reblog && st.reblog.account.id === updated.id
+              ? { ...st.reblog, account: updated }
+              : st.reblog,
+        })),
+      );
+      setRouteStack((prev) =>
+        prev.map((r) =>
+          (r.view === 'profile' || r.view === 'follows') && r.account.id === updated.id
+            ? { ...r, account: updated }
+            : r,
+        ),
+      );
+      showToast('Profil aktualisiert');
+      return updated;
+    },
+    [client, showToast],
+  );
+
   // Status actions (Create, Reply, Like, Boost, Delete)
   const handleCreateStatus = useCallback(
     async (payload: CreateStatusPayload): Promise<Status> => {
@@ -569,6 +624,11 @@ export function App() {
     setInstanceInfo(null);
     setRouteStack([{ view: 'home' }]);
   }, [session]);
+
+  const knownHashtags = useMemo(
+    () => extractHashtagsFromStatuses(homeStatuses),
+    [homeStatuses],
+  );
 
   if (!session || !client) {
     return (
@@ -756,8 +816,10 @@ export function App() {
       <main className="center-column">
         {currentRoute.view === 'home' && (
           <HomeView
+            client={client}
             currentUser={currentUser}
             maxCharacters={maxCharacters}
+            knownHashtags={knownHashtags}
             statuses={homeStatuses}
             pendingNewCount={pendingHomeStatuses.length}
             loading={homeLoading}
@@ -831,6 +893,11 @@ export function App() {
             onBack={goBack}
             onEnsureRelationships={ensureRelationships}
             onToggleFollow={handleToggleFollow}
+            onToggleNotify={handleToggleNotify}
+            onOpenFollowList={(acc, tab) =>
+              pushRoute({ view: 'follows', account: acc, tab })
+            }
+            onUpdateProfile={handleUpdateProfile}
             onReply={(st) => {
               setReplyTarget(st);
               setComposeModalOpen(true);
@@ -843,12 +910,28 @@ export function App() {
           />
         )}
 
+        {currentRoute.view === 'follows' && (
+          <FollowListView
+            key={`${currentRoute.account.id}-${currentRoute.tab}`}
+            client={client}
+            account={currentRoute.account}
+            initialTab={currentRoute.tab}
+            currentUser={currentUser}
+            relationships={relationships}
+            onBack={goBack}
+            onEnsureRelationships={ensureRelationships}
+            onToggleFollow={handleToggleFollow}
+            onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
+          />
+        )}
+
         {currentRoute.view === 'thread' && (
           <ThreadView
             client={client}
             status={currentRoute.status}
             currentUser={currentUser}
             maxCharacters={maxCharacters}
+            knownHashtags={knownHashtags}
             onBack={goBack}
             onReplySubmit={handleCreateStatus}
             onReplyModal={(st) => {
@@ -943,8 +1026,10 @@ export function App() {
       {/* Compose / Reply Modal */}
       {composeModalOpen && (
         <ComposeModal
+          client={client}
           currentUser={currentUser}
           maxCharacters={maxCharacters}
+          knownHashtags={knownHashtags}
           replyTo={replyTarget}
           onClose={() => {
             setComposeModalOpen(false);

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   AtSign,
   Bell,
+  BellRing,
   Heart,
   RefreshCw,
   Repeat2,
@@ -60,6 +61,8 @@ export function NotificationsView({
         return <UserPlus size={20} className="notif-icon-follow" />;
       case 'mention':
         return <AtSign size={20} className="notif-icon-mention" />;
+      case 'status':
+        return <BellRing size={20} className="notif-icon-mention" />;
       default:
         return <Bell size={20} className="notif-icon-mention" />;
     }

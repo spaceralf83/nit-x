@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, BellPlus, BellRing } from 'lucide-react';
 import type { FediverseClient } from '../api/client';
-import type { Account, Relationship, Status } from '../types/mastodon';
+import type {
+  Account,
+  Relationship,
+  Status,
+  UpdateProfilePayload,
+} from '../types/mastodon';
 import {
   formatCount,
   getDisplayName,
   sanitizeDisplayNameHtml,
   sanitizeStatusHtml,
 } from '../utils/format';
+import { EditProfileModal } from './EditProfileModal';
+import type { FollowListTab } from './FollowListView';
 import { StatusCard } from './StatusCard';
 
 interface ProfileViewProps {
@@ -18,6 +25,9 @@ interface ProfileViewProps {
   onBack: () => void;
   onEnsureRelationships: (ids: string[]) => Promise<void>;
   onToggleFollow: (accountId: string, currentlyFollowing: boolean) => Promise<void>;
+  onToggleNotify: (accountId: string, currentlyNotifying: boolean) => Promise<void>;
+  onOpenFollowList: (account: Account, tab: FollowListTab) => void;
+  onUpdateProfile: (payload: UpdateProfilePayload) => Promise<Account>;
   onReply: (status: Status) => void;
   onToggleLike: (status: Status) => Promise<void>;
   onToggleBoost: (status: Status) => Promise<void>;
@@ -34,6 +44,9 @@ export function ProfileView({
   onBack,
   onEnsureRelationships,
   onToggleFollow,
+  onToggleNotify,
+  onOpenFollowList,
+  onUpdateProfile,
   onReply,
   onToggleLike,
   onToggleBoost,
@@ -47,11 +60,14 @@ export function ProfileView({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
+  const [notifyBusy, setNotifyBusy] = useState(false);
   const [hoverFollow, setHoverFollow] = useState(false);
+  const [editModalOpen, setEditModalOpen] = useState(false);
 
   const isMe = account.id === currentUser.id;
   const isFollowing = Boolean(relationship?.following);
   const isRequested = Boolean(relationship?.requested);
+  const isNotifying = Boolean(relationship?.notifying);
 
   useEffect(() => {
     setAccount(initialAccount);
@@ -60,8 +76,12 @@ export function ProfileView({
     async function load() {
       setLoading(true);
       try {
+        const accountPromise =
+          initialAccount.id === currentUser.id
+            ? client.verifyCredentials().catch(() => initialAccount)
+            : client.getAccount(initialAccount.id).catch(() => initialAccount);
         const [freshAccount, page] = await Promise.all([
-          client.getAccount(initialAccount.id).catch(() => initialAccount),
+          accountPromise,
           client.getAccountStatuses(initialAccount.id),
         ]);
         if (cancelled) return;
@@ -101,6 +121,16 @@ export function ProfileView({
       await onToggleFollow(account.id, isFollowing || isRequested);
     } finally {
       setFollowBusy(false);
+    }
+  }
+
+  async function handleNotifyToggle() {
+    if (notifyBusy || !isFollowing) return;
+    setNotifyBusy(true);
+    try {
+      await onToggleNotify(account.id, isNotifying);
+    } finally {
+      setNotifyBusy(false);
     }
   }
 
@@ -153,28 +183,64 @@ export function ProfileView({
             className="avatar avatar-profile"
           />
 
-          {!isMe && (
-            <button
-              type="button"
-              className={
-                isFollowing || isRequested ? 'btn-outline following' : 'btn-solid'
-              }
-              disabled={followBusy}
-              onClick={handleFollowToggle}
-              onMouseEnter={() => setHoverFollow(true)}
-              onMouseLeave={() => setHoverFollow(false)}
-            >
-              {followBusy
-                ? '…'
-                : isRequested
-                  ? 'Angefragt'
-                  : isFollowing
-                    ? hoverFollow
-                      ? 'Entfolgen'
-                      : 'Folge ich'
-                    : 'Folgen'}
-            </button>
-          )}
+          <div className="profile-actions">
+            {isMe ? (
+              <button
+                id="edit-profile-btn"
+                type="button"
+                className="btn-outline"
+                onClick={() => setEditModalOpen(true)}
+              >
+                Profil bearbeiten
+              </button>
+            ) : (
+              <>
+                {isFollowing && (
+                  <button
+                    id="account-notify-btn"
+                    type="button"
+                    className={`profile-notify-btn ${isNotifying ? 'active' : ''}`}
+                    disabled={notifyBusy}
+                    onClick={handleNotifyToggle}
+                    aria-pressed={isNotifying}
+                    aria-label={
+                      isNotifying
+                        ? `Beitrags-Mitteilungen für @${account.acct} deaktivieren`
+                        : `Mitteilungen für neue Beiträge von @${account.acct} aktivieren`
+                    }
+                    title={
+                      isNotifying
+                        ? 'Beitrags-Mitteilungen aktiv (zum Deaktivieren klicken)'
+                        : 'Mitteilungen für neue Beiträge aktivieren'
+                    }
+                  >
+                    {isNotifying ? <BellRing size={18} /> : <BellPlus size={18} />}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className={
+                    isFollowing || isRequested ? 'btn-outline following' : 'btn-solid'
+                  }
+                  disabled={followBusy}
+                  onClick={handleFollowToggle}
+                  onMouseEnter={() => setHoverFollow(true)}
+                  onMouseLeave={() => setHoverFollow(false)}
+                >
+                  {followBusy
+                    ? '…'
+                    : isRequested
+                      ? 'Angefragt'
+                      : isFollowing
+                        ? hoverFollow
+                          ? 'Entfolgen'
+                          : 'Folge ich'
+                        : 'Folgen'}
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         <h2
@@ -196,12 +262,20 @@ export function ProfileView({
         )}
 
         <div className="profile-stats">
-          <span>
+          <button
+            type="button"
+            className="profile-stat-btn"
+            onClick={() => onOpenFollowList(account, 'following')}
+          >
             <strong>{formatCount(account.following_count) || '0'}</strong> Folge ich
-          </span>
-          <span>
+          </button>
+          <button
+            type="button"
+            className="profile-stat-btn"
+            onClick={() => onOpenFollowList(account, 'followers')}
+          >
             <strong>{formatCount(account.followers_count) || '0'}</strong> Follower
-          </span>
+          </button>
           <span>
             <strong>{formatCount(account.statuses_count) || '0'}</strong> Beiträge
           </span>
@@ -303,6 +377,27 @@ export function ProfileView({
             </button>
           )}
         </>
+      )}
+
+      {editModalOpen && isMe && (
+        <EditProfileModal
+          account={account}
+          onClose={() => setEditModalOpen(false)}
+          onSave={async (payload) => {
+            const updated = await onUpdateProfile(payload);
+            setAccount(updated);
+            setStatuses((prev) =>
+              prev.map((st) => ({
+                ...st,
+                account: st.account.id === updated.id ? updated : st.account,
+                reblog:
+                  st.reblog && st.reblog.account.id === updated.id
+                    ? { ...st.reblog, account: updated }
+                    : st.reblog,
+              })),
+            );
+          }}
+        />
       )}
     </section>
   );

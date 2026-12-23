@@ -11,6 +11,14 @@ export interface AccountField {
   verified_at?: string | null;
 }
 
+export interface AccountSource {
+  note?: string;
+  fields?: AccountField[];
+  privacy?: StatusVisibility;
+  sensitive?: boolean;
+  language?: string;
+}
+
 export interface Account {
   id: string;
   username: string;
@@ -30,6 +38,7 @@ export interface Account {
   statuses_count: number;
   emojis?: CustomEmoji[];
   fields?: AccountField[];
+  source?: AccountSource;
 }
 
 export interface MediaAttachment {
@@ -55,9 +64,16 @@ export interface StatusMention {
   acct: string;
 }
 
+export interface StatusTagHistory {
+  day: string;
+  uses: string;
+  accounts: string;
+}
+
 export interface StatusTag {
   name: string;
   url: string;
+  history?: StatusTagHistory[];
 }
 
 export type StatusVisibility = 'public' | 'unlisted' | 'private' | 'direct';
@@ -112,6 +128,7 @@ export interface Relationship {
   id: string;
   following: boolean;
   showing_reblogs?: boolean;
+  notifying?: boolean;
   followed_by: boolean;
   blocking: boolean;
   blocked_by?: boolean;
@@ -144,6 +161,14 @@ export interface CreateStatusPayload {
   visibility?: StatusVisibility;
   spoiler_text?: string;
   sensitive?: boolean;
+}
+
+export interface UpdateProfilePayload {
+  display_name?: string;
+  note?: string;
+  avatar?: File | null;
+  header?: File | null;
+  locked?: boolean;
 }
 
 export interface PageResult<T> {

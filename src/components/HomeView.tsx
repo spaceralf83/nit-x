@@ -1,11 +1,14 @@
 import { RefreshCw } from 'lucide-react';
-import type { Account, CreateStatusPayload, Status } from '../types/mastodon';
+import type { FediverseClient } from '../api/client';
+import type { Account, CreateStatusPayload, Status, StatusTag } from '../types/mastodon';
 import { Composer } from './Composer';
 import { StatusCard } from './StatusCard';
 
 interface HomeViewProps {
+  client: FediverseClient;
   currentUser: Account;
   maxCharacters: number;
+  knownHashtags: StatusTag[];
   statuses: Status[];
   pendingNewCount: number;
   loading: boolean;
@@ -25,8 +28,10 @@ interface HomeViewProps {
 }
 
 export function HomeView({
+  client,
   currentUser,
   maxCharacters,
+  knownHashtags,
   statuses,
   pendingNewCount,
   loading,
@@ -65,8 +70,10 @@ export function HomeView({
       </header>
 
       <Composer
+        client={client}
         currentUser={currentUser}
         maxCharacters={maxCharacters}
+        knownHashtags={knownHashtags}
         onSubmit={onCreatePost}
       />
 

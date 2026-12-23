@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import type { FediverseClient } from '../api/client';
-import type { Account, CreateStatusPayload, Status } from '../types/mastodon';
+import type { Account, CreateStatusPayload, Status, StatusTag } from '../types/mastodon';
 import { Composer } from './Composer';
 import { StatusCard } from './StatusCard';
 
@@ -10,6 +10,7 @@ interface ThreadViewProps {
   status: Status;
   currentUser: Account;
   maxCharacters: number;
+  knownHashtags: StatusTag[];
   onBack: () => void;
   onReplySubmit: (payload: CreateStatusPayload) => Promise<Status>;
   onReplyModal: (status: Status) => void;
@@ -25,6 +26,7 @@ export function ThreadView({
   status: initialStatus,
   currentUser,
   maxCharacters,
+  knownHashtags,
   onBack,
   onReplySubmit,
   onReplyModal,
@@ -142,8 +144,10 @@ export function ThreadView({
       />
 
       <Composer
+        client={client}
         currentUser={currentUser}
         maxCharacters={maxCharacters}
+        knownHashtags={knownHashtags}
         replyTo={focalStatus}
         placeholder="Deine Antwort posten…"
         submitLabel="Antworten"

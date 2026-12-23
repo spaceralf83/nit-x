@@ -9,12 +9,15 @@ import type {
   SearchResults,
   Status,
   StatusContext,
+  StatusTag,
+  UpdateProfilePayload,
 } from '../types/mastodon';
 
 export interface FediverseClient {
   readonly instanceUrl: string;
   readonly isDemo: boolean;
   verifyCredentials(): Promise<Account>;
+  updateCredentials(payload: UpdateProfilePayload): Promise<Account>;
   getInstanceInfo(): Promise<InstanceInfo>;
   getHomeTimeline(
     maxId?: string,
@@ -29,14 +32,19 @@ export interface FediverseClient {
   ): Promise<PageResult<Notification>>;
   search(
     query: string,
-    type?: 'accounts' | 'statuses',
+    type?: 'accounts' | 'statuses' | 'hashtags',
     resolve?: boolean,
+    limit?: number,
   ): Promise<SearchResults>;
+  searchHashtags(query: string, limit?: number): Promise<StatusTag[]>;
   getAccount(id: string): Promise<Account>;
   getAccountStatuses(id: string, maxId?: string, limit?: number): Promise<PageResult<Status>>;
+  getAccountFollowing(id: string, maxId?: string, limit?: number): Promise<PageResult<Account>>;
+  getAccountFollowers(id: string, maxId?: string, limit?: number): Promise<PageResult<Account>>;
   getRelationships(ids: string[]): Promise<Relationship[]>;
   followAccount(id: string): Promise<Relationship>;
   unfollowAccount(id: string): Promise<Relationship>;
+  setAccountNotify(id: string, notify: boolean): Promise<Relationship>;
   createStatus(payload: CreateStatusPayload): Promise<Status>;
   favouriteStatus(id: string): Promise<Status>;
   unfavouriteStatus(id: string): Promise<Status>;
@@ -78,7 +86,7 @@ export class MastodonClient implements FediverseClient {
     const headers = new Headers(init?.headers);
     headers.set('Authorization', `Bearer ${this.accessToken}`);
     headers.set('Accept', 'application/json');
-    if (init?.body && !headers.has('Content-Type')) {
+    if (init?.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
 
@@ -108,6 +116,30 @@ export class MastodonClient implements FediverseClient {
 
   async verifyCredentials(): Promise<Account> {
     const { data } = await this.request<Account>('/api/v1/accounts/verify_credentials');
+    return data;
+  }
+
+  async updateCredentials(payload: UpdateProfilePayload): Promise<Account> {
+    const formData = new FormData();
+    if (payload.display_name !== undefined) {
+      formData.append('display_name', payload.display_name);
+    }
+    if (payload.note !== undefined) {
+      formData.append('note', payload.note);
+    }
+    if (payload.locked !== undefined) {
+      formData.append('locked', String(payload.locked));
+    }
+    if (payload.avatar instanceof File) {
+      formData.append('avatar', payload.avatar);
+    }
+    if (payload.header instanceof File) {
+      formData.append('header', payload.header);
+    }
+    const { data } = await this.request<Account>('/api/v1/accounts/update_credentials', {
+      method: 'PATCH',
+      body: formData,
+    });
     return data;
   }
 
@@ -195,13 +227,14 @@ export class MastodonClient implements FediverseClient {
 
   async search(
     query: string,
-    type?: 'accounts' | 'statuses',
+    type?: 'accounts' | 'statuses' | 'hashtags',
     resolve = true,
+    limit = 20,
   ): Promise<SearchResults> {
     const params = new URLSearchParams({
       q: query,
       resolve: String(resolve),
-      limit: '20',
+      limit: String(limit),
     });
     if (type) params.set('type', type);
     const { data } = await this.request<SearchResults>(`/api/v2/search?${params.toString()}`);
@@ -210,6 +243,13 @@ export class MastodonClient implements FediverseClient {
       statuses: data.statuses || [],
       hashtags: data.hashtags || [],
     };
+  }
+
+  async searchHashtags(query: string, limit = 10): Promise<StatusTag[]> {
+    const cleaned = query.trim().replace(/^#/, '');
+    if (!cleaned) return [];
+    const results = await this.search(cleaned, 'hashtags', false, limit);
+    return results.hashtags;
   }
 
   async getAccount(id: string): Promise<Account> {
@@ -226,6 +266,38 @@ export class MastodonClient implements FediverseClient {
     if (maxId) params.set('max_id', maxId);
     const { data, response } = await this.request<Status[]>(
       `/api/v1/accounts/${encodeURIComponent(id)}/statuses?${params.toString()}`,
+    );
+    return {
+      items: data,
+      nextMaxId: parseNextMaxId(response.headers.get('Link'), data, limit),
+    };
+  }
+
+  async getAccountFollowing(
+    id: string,
+    maxId?: string,
+    limit = 40,
+  ): Promise<PageResult<Account>> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (maxId) params.set('max_id', maxId);
+    const { data, response } = await this.request<Account[]>(
+      `/api/v1/accounts/${encodeURIComponent(id)}/following?${params.toString()}`,
+    );
+    return {
+      items: data,
+      nextMaxId: parseNextMaxId(response.headers.get('Link'), data, limit),
+    };
+  }
+
+  async getAccountFollowers(
+    id: string,
+    maxId?: string,
+    limit = 40,
+  ): Promise<PageResult<Account>> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (maxId) params.set('max_id', maxId);
+    const { data, response } = await this.request<Account[]>(
+      `/api/v1/accounts/${encodeURIComponent(id)}/followers?${params.toString()}`,
     );
     return {
       items: data,
@@ -257,6 +329,14 @@ export class MastodonClient implements FediverseClient {
     const { data } = await this.request<Relationship>(
       `/api/v1/accounts/${encodeURIComponent(id)}/unfollow`,
       { method: 'POST', body: JSON.stringify({}) },
+    );
+    return data;
+  }
+
+  async setAccountNotify(id: string, notify: boolean): Promise<Relationship> {
+    const { data } = await this.request<Relationship>(
+      `/api/v1/accounts/${encodeURIComponent(id)}/follow`,
+      { method: 'POST', body: JSON.stringify({ notify }) },
     );
     return data;
   }

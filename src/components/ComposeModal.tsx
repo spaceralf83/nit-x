@@ -1,27 +1,32 @@
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
-import type { Account, CreateStatusPayload, Status } from '../types/mastodon';
+import type { FediverseClient } from '../api/client';
+import type { Account, CreateStatusPayload, Status, StatusTag } from '../types/mastodon';
 import { formatRelativeTime, getDisplayName, stripHtml } from '../utils/format';
 import { Composer } from './Composer';
 
 interface ComposeModalProps {
+  client: FediverseClient;
   currentUser: Account;
   maxCharacters: number;
+  knownHashtags: StatusTag[];
   replyTo?: Status | null;
   onClose: () => void;
   onSubmit: (payload: CreateStatusPayload) => Promise<void>;
 }
 
 export function ComposeModal({
+  client,
   currentUser,
   maxCharacters,
+  knownHashtags,
   replyTo,
   onClose,
   onSubmit,
 }: ComposeModalProps) {
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !e.defaultPrevented) onClose();
     }
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
@@ -37,7 +42,7 @@ export function ComposeModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-card">
+      <div className="modal-card modal-card-visible">
         <div className="modal-header">
           <button
             type="button"
@@ -78,8 +83,10 @@ export function ComposeModal({
         )}
 
         <Composer
+          client={client}
           currentUser={currentUser}
           maxCharacters={maxCharacters}
+          knownHashtags={knownHashtags}
           replyTo={replyTo}
           placeholder={replyTo ? 'Deine Antwort posten…' : 'Was passiert gerade?'}
           submitLabel={replyTo ? 'Antworten' : 'Posten'}

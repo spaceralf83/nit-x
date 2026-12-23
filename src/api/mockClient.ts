@@ -9,7 +9,10 @@ import type {
   SearchResults,
   Status,
   StatusContext,
+  StatusTag,
+  UpdateProfilePayload,
 } from '../types/mastodon';
+import { rankSimilarHashtags } from '../utils/hashtags';
 import type { FediverseClient } from './client';
 
 function makeAvatar(initials: string, bg: string): string {
@@ -22,6 +25,47 @@ function makeBanner(c1: string, c2: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Datei konnte nicht gelesen werden.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function makeDemoTag(name: string, uses: number, accounts: number): StatusTag {
+  return {
+    name,
+    url: `https://gts.demo.local/tags/${encodeURIComponent(name.toLowerCase())}`,
+    history: [
+      {
+        day: String(Math.floor(Date.now() / 1000)),
+        uses: String(uses),
+        accounts: String(accounts),
+      },
+    ],
+  };
+}
+
+const INITIAL_DEMO_HASHTAGS: StatusTag[] = [
+  makeDemoTag('GoToSocial', 148, 62),
+  makeDemoTag('Fediverse', 420, 195),
+  makeDemoTag('OpenSource', 310, 140),
+  makeDemoTag('SelfHosted', 185, 84),
+  makeDemoTag('ActivityPub', 124, 53),
+  makeDemoTag('Mastodon', 290, 130),
+  makeDemoTag('TypeScript', 215, 92),
+  makeDemoTag('React', 176, 78),
+  makeDemoTag('Linux', 264, 118),
+  makeDemoTag('Datenschutz', 132, 61),
+  makeDemoTag('Frankfurt', 94, 41),
+  makeDemoTag('Hessen', 68, 29),
+  makeDemoTag('WebDev', 154, 70),
+  makeDemoTag('DevOps', 112, 48),
+  makeDemoTag('HomeLab', 139, 57),
+];
+
 const DEMO_ME: Account = {
   id: 'me-1',
   username: 'ralf',
@@ -30,6 +74,9 @@ const DEMO_ME: Account = {
   locked: false,
   created_at: '2024-03-10T12:00:00.000Z',
   note: '<p>Entwickle <strong>nit-x</strong> — des is halt nit X. Self-hosted auf GoToSocial.</p>',
+  source: {
+    note: 'Entwickle nit-x — des is halt nit X. Self-hosted auf GoToSocial.',
+  },
   url: 'https://gts.demo.local/@ralf',
   avatar: makeAvatar('RA', '#1D9BF0'),
   header: makeBanner('#0F2027', '#203A43'),
@@ -257,6 +304,8 @@ export class DemoClient implements FediverseClient {
   private statuses: Status[] = structuredClone(INITIAL_STATUSES);
   private replies: Record<string, Status[]> = structuredClone(INITIAL_REPLIES);
   private followingSet = new Set<string>(['acc-2', 'acc-3', 'acc-4']);
+  private notifyingSet = new Set<string>(['acc-3']);
+  private hashtags: StatusTag[] = structuredClone(INITIAL_DEMO_HASHTAGS);
   private notifications: Notification[] = [
     {
       id: 'notif-1',
@@ -325,6 +374,44 @@ export class DemoClient implements FediverseClient {
     return structuredClone(this.accounts[0]);
   }
 
+  async updateCredentials(payload: UpdateProfilePayload): Promise<Account> {
+    const me = this.accounts[0];
+    if (payload.display_name !== undefined) {
+      me.display_name = payload.display_name.trim();
+    }
+    if (payload.note !== undefined) {
+      const rawNote = payload.note.trim();
+      const escaped = rawNote
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br />');
+      me.note = rawNote ? `<p>${escaped}</p>` : '';
+      me.source = { ...(me.source || {}), note: rawNote };
+    }
+    if (payload.locked !== undefined) {
+      me.locked = payload.locked;
+    }
+    if (payload.avatar instanceof File) {
+      me.avatar = await fileToDataUrl(payload.avatar);
+    }
+    if (payload.header instanceof File) {
+      me.header = await fileToDataUrl(payload.header);
+    }
+
+    // Keep author snapshot in sync on existing statuses
+    for (const st of this.statuses) {
+      if (st.account.id === me.id) {
+        st.account = structuredClone(me);
+      }
+      if (st.reblog && st.reblog.account.id === me.id) {
+        st.reblog.account = structuredClone(me);
+      }
+    }
+
+    return structuredClone(me);
+  }
+
   async getInstanceInfo(): Promise<InstanceInfo> {
     return {
       domain: 'gts.demo.local',
@@ -358,10 +445,15 @@ export class DemoClient implements FediverseClient {
     return { items: structuredClone(list), nextMaxId: null };
   }
 
-  async search(query: string, type?: 'accounts' | 'statuses'): Promise<SearchResults> {
-    const q = query.trim().toLowerCase().replace(/^@/, '');
+  async search(
+    query: string,
+    type?: 'accounts' | 'statuses' | 'hashtags',
+    _resolve?: boolean,
+    limit = 20,
+  ): Promise<SearchResults> {
+    const q = query.trim().toLowerCase().replace(/^[@#]/, '');
     const accounts =
-      type === 'statuses'
+      type && type !== 'accounts'
         ? []
         : this.accounts.filter(
             (a) =>
@@ -370,7 +462,7 @@ export class DemoClient implements FediverseClient {
               a.display_name.toLowerCase().includes(q),
           );
     const statuses =
-      type === 'accounts'
+      type && type !== 'statuses'
         ? []
         : this.statuses.filter((s) => {
             const target = s.reblog || s;
@@ -379,11 +471,23 @@ export class DemoClient implements FediverseClient {
               target.account.display_name.toLowerCase().includes(q)
             );
           });
+    const hashtags =
+      type && type !== 'hashtags'
+        ? []
+        : rankSimilarHashtags(q, this.hashtags, limit).map((item) => item.tag);
+
     return {
       accounts: structuredClone(accounts),
       statuses: structuredClone(statuses),
-      hashtags: [],
+      hashtags: structuredClone(hashtags),
     };
+  }
+
+  async searchHashtags(query: string, limit = 10): Promise<StatusTag[]> {
+    const cleaned = query.trim().replace(/^#/, '');
+    if (!cleaned) return [];
+    const ranked = rankSimilarHashtags(cleaned, this.hashtags, limit);
+    return structuredClone(ranked.map((item) => item.tag));
   }
 
   async getAccount(id: string): Promise<Account> {
@@ -399,11 +503,50 @@ export class DemoClient implements FediverseClient {
     return { items: structuredClone(items), nextMaxId: null };
   }
 
+  async getAccountFollowing(id: string): Promise<PageResult<Account>> {
+    let ids: string[];
+    if (id === 'me-1') {
+      ids = Array.from(this.followingSet);
+    } else if (id === 'acc-2') {
+      ids = ['acc-3', 'acc-5'];
+    } else if (id === 'acc-3') {
+      ids = ['me-1', 'acc-2', 'acc-4', 'acc-5'];
+    } else if (id === 'acc-4') {
+      ids = ['me-1', 'acc-2', 'acc-3'];
+    } else {
+      ids = ['acc-2', 'acc-3', 'acc-4'];
+    }
+    const items = ids
+      .map((accId) => this.accounts.find((a) => a.id === accId))
+      .filter((a): a is Account => Boolean(a));
+    return { items: structuredClone(items), nextMaxId: null };
+  }
+
+  async getAccountFollowers(id: string): Promise<PageResult<Account>> {
+    let ids: string[];
+    if (id === 'me-1') {
+      ids = ['acc-3', 'acc-4', 'acc-5'];
+    } else if (id === 'acc-2') {
+      ids = ['me-1', 'acc-3', 'acc-4', 'acc-5'];
+    } else if (id === 'acc-3') {
+      ids = ['me-1', 'acc-2', 'acc-4'];
+    } else if (id === 'acc-4') {
+      ids = ['me-1', 'acc-3', 'acc-5'];
+    } else {
+      ids = ['acc-2', 'acc-3'];
+    }
+    const items = ids
+      .map((accId) => this.accounts.find((a) => a.id === accId))
+      .filter((a): a is Account => Boolean(a));
+    return { items: structuredClone(items), nextMaxId: null };
+  }
+
   async getRelationships(ids: string[]): Promise<Relationship[]> {
     return ids.map((id) => ({
       id,
       following: this.followingSet.has(id),
-      followed_by: id === 'acc-3' || id === 'acc-4',
+      notifying: this.followingSet.has(id) && this.notifyingSet.has(id),
+      followed_by: id === 'acc-3' || id === 'acc-4' || id === 'acc-5',
       blocking: false,
       muting: false,
       requested: false,
@@ -411,18 +554,35 @@ export class DemoClient implements FediverseClient {
   }
 
   async followAccount(id: string): Promise<Relationship> {
-    this.followingSet.add(id);
-    const target = this.accounts.find((a) => a.id === id);
-    if (target) target.followers_count += 1;
-    this.accounts[0].following_count += 1;
+    if (!this.followingSet.has(id)) {
+      this.followingSet.add(id);
+      const target = this.accounts.find((a) => a.id === id);
+      if (target) target.followers_count += 1;
+      this.accounts[0].following_count += 1;
+    }
     return (await this.getRelationships([id]))[0];
   }
 
   async unfollowAccount(id: string): Promise<Relationship> {
-    this.followingSet.delete(id);
-    const target = this.accounts.find((a) => a.id === id);
-    if (target) target.followers_count = Math.max(0, target.followers_count - 1);
-    this.accounts[0].following_count = Math.max(0, this.accounts[0].following_count - 1);
+    if (this.followingSet.has(id)) {
+      this.followingSet.delete(id);
+      this.notifyingSet.delete(id);
+      const target = this.accounts.find((a) => a.id === id);
+      if (target) target.followers_count = Math.max(0, target.followers_count - 1);
+      this.accounts[0].following_count = Math.max(0, this.accounts[0].following_count - 1);
+    }
+    return (await this.getRelationships([id]))[0];
+  }
+
+  async setAccountNotify(id: string, notify: boolean): Promise<Relationship> {
+    if (!this.followingSet.has(id)) {
+      throw new Error('Du musst diesem Account zuerst folgen.');
+    }
+    if (notify) {
+      this.notifyingSet.add(id);
+    } else {
+      this.notifyingSet.delete(id);
+    }
     return (await this.getRelationships([id]))[0];
   }
 
@@ -432,6 +592,26 @@ export class DemoClient implements FediverseClient {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/\n/g, '<br />');
+
+    const extractedTags: StatusTag[] = [];
+    const hashtagMatches = payload.status.matchAll(/(?:^|[\s([{"'„‚])#([\p{L}\p{N}_-]+)/gu);
+    for (const match of hashtagMatches) {
+      const tagName = match[1];
+      if (!tagName) continue;
+      const existing = this.hashtags.find(
+        (t) => t.name.toLowerCase() === tagName.toLowerCase(),
+      );
+      if (existing) {
+        if (existing.history?.[0]) {
+          existing.history[0].uses = String((Number.parseInt(existing.history[0].uses, 10) || 0) + 1);
+        }
+        extractedTags.push(structuredClone(existing));
+      } else {
+        const createdTag = makeDemoTag(tagName, 1, 1);
+        this.hashtags.push(createdTag);
+        extractedTags.push(structuredClone(createdTag));
+      }
+    }
 
     const newStatus: Status = {
       id: `st-${Date.now()}`,
@@ -452,6 +632,7 @@ export class DemoClient implements FediverseClient {
       reblog: null,
       account: structuredClone(this.accounts[0]),
       media_attachments: [],
+      tags: extractedTags,
     };
 
     if (payload.in_reply_to_id) {
