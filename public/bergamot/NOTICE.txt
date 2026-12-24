@@ -1,0 +1,27 @@
+Bergamot Translator 0.4.9
+
+The engine files in this directory are unmodified copies from the official
+@browsermt/bergamot-translator 0.4.9 npm package.
+Project and source code: https://github.com/browsermt/bergamot-translator
+Package: https://www.npmjs.com/package/@browsermt/bergamot-translator/v/0.4.9
+License: Mozilla Public License 2.0; see LICENSE in this directory and
+../licenses/Bergamot-MPL-2.0.txt.
+
+The registry.json file is the official registry from:
+https://bergamot.s3.amazonaws.com/models/index.json
+It describes 20 direct language pairs. Other pairs can use English as a pivot.
+
+Translation models are downloaded on demand from the URLs listed in
+registry.json and cached in the browser. They are not bundled in this
+repository. Models produced by the Bergamot project are released under
+Creative Commons Attribution-ShareAlike 4.0 International (CC-BY-SA-4.0).
+License: https://creativecommons.org/licenses/by-sa/4.0/
+License text: ../licenses/Bergamot-CC-BY-SA-4.0.txt
+Model license source: https://github.com/browsermt/students/blob/master/LICENSE.md
+
+Attribution: Bergamot project (University of Edinburgh, Charles University,
+University of Sheffield, University of Tartu, and Mozilla).
+
+nit-x processes post text locally in the browser. Post text is not uploaded by
+the translation integration. Downloading previously uncached engine or model
+files requires network access to the hosts listed above and in registry.json.

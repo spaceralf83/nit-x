@@ -13,6 +13,7 @@ Ein Mastodon- / GoToSocial-Client in React + TypeScript, der sich an die Optik v
 - **Native Push-Benachrichtigungen** für installierte PWAs über Web Push, inklusive Direktöffnung der Mitteilungen.
 - **Suche & Follow/Unfollow**: Live-Suche nach lokalen und Remote-Accounts (`@user@server`, `resolve=true`) sowie Beiträgen mit direktem Folgen/Entfolgen.
 - **Interaktionen**: Posts und Replies verfassen (inkl. Sichtbarkeit & CW), Beiträge liken (Favourite), boosten (Reblog), löschen sowie Thread- und Profilansicht.
+- **Lokale Beitragsübersetzung** mit Bergamot WASM, bei Bedarf nachladbaren Sprachmodellen und Offline-Nutzung nach dem ersten Laden.
 - **X-inspiriertes Design**: 3-Spalten-Desktop-Layout, responsive Tablet/Mobile-Navigation, Farbschemata (*Schwarz*, *Dim*, *Hell*).
 
 ## Lokal starten
@@ -28,6 +29,25 @@ Für einen Produktions-Build:
 npm run build
 npm run preview
 ```
+
+Tests ausführen:
+
+```bash
+npm test
+```
+
+## Lokale Beitragsübersetzung
+
+Unter unterstützten fremdsprachigen Beiträgen erscheint **„Beitrag übersetzen“**. Als Zielsprache dient die Sprache des HTML-Dokuments, derzeit Deutsch. Die Ausgangssprache kommt aus dem Mastodon-Feld `language`; fehlt sie, wird sie nur bei eindeutigen Sprachhinweisen konservativ geschätzt. Bei unsicherer Erkennung oder fehlendem Sprachmodell bleibt der Button ausgeblendet.
+
+- Die Übersetzung läuft mit **Bergamot Translator 0.4.9** vollständig lokal im Browser. Der Beitragstext wird nicht an einen Übersetzungsdienst gesendet.
+- Die mitgelieferte offizielle Registry enthält **20 direkte Sprachpaare**. Weitere unterstützte Paare werden über Englisch als Zwischensprache übersetzt.
+- Bei der ersten Nutzung werden die etwa 5 MB große WASM-Engine, die Registry und die benötigten Modelldateien geladen. Dafür ist Internet nötig; Modelle können je nach Sprachpaar weitere mehrere Megabyte umfassen.
+- Engine und Registry liegen danach im Cache API, Modelle werden mit ihren SHA-256-Angaben geladen und ebenfalls gecacht. Bereits geladene Sprachpaare können anschließend offline übersetzt werden.
+- HTML wird vor und nach der Übersetzung mit DOMPurify sanitisiert. Links, Formatierungen und Custom Emoji bleiben dabei erhalten, soweit das Modell sie unverändert durchreicht.
+- Der Webserver sollte `.wasm` als `application/wasm` ausliefern. Bei einer selbst gesetzten Content Security Policy müssen eigene Worker, WebAssembly und die in `public/bergamot/registry.json` genannten Modell-Hosts freigegeben werden.
+
+Engine, Registry und Lizenzhinweise liegen unter `public/bergamot/`. Das Löschen von Website-Daten im Browser entfernt auch die zwischengespeicherten Sprachdateien.
 
 ## Push-Benachrichtigungen
 
@@ -122,7 +142,8 @@ Die Notice deckt aktuell folgende ausgelieferte Komponenten ab:
 - Lucide React (ISC, einschließlich der darin genannten Feather-Icons unter MIT),
 - das Vite-Modulepreload-Polyfill (MIT),
 - vite-plugin-pwa und die verwendeten Workbox-Module (MIT),
+- Bergamot Translator 0.4.9 (MPL 2.0) sowie die bei Bedarf geladenen Bergamot-Modelle (CC BY-SA 4.0),
 - Inter (SIL OFL 1.1), derzeit extern über Google Fonts eingebunden.
 
-Bei Aktualisierungen von Abhängigkeiten müssen die Versionen in der Notice und die beigelegten Lizenztexte anhand von `package-lock.json` und den installierten Paketen überprüft werden. Reine Build-Abhängigkeiten sind gesondert in der Notice erwähnt; bei ihrer separaten Weitergabe gelten ihre eigenen Lizenz- und Attribution-Pflichten. Wird Inter später selbst gehostet, muss die SIL OFL 1.1 einschließlich Copyright-Hinweis mit der Schrift verteilt werden.
+Bei Aktualisierungen von Abhängigkeiten müssen die Versionen in der Notice und die beigelegten Lizenztexte anhand von `package-lock.json` und den installierten Paketen überprüft werden; bei Bergamot zusätzlich anhand von `public/bergamot/NOTICE.txt`. Reine Build-Abhängigkeiten sind gesondert in der Notice erwähnt; bei ihrer separaten Weitergabe gelten ihre eigenen Lizenz- und Attribution-Pflichten. Wird Inter später selbst gehostet, muss die SIL OFL 1.1 einschließlich Copyright-Hinweis mit der Schrift verteilt werden.
 
