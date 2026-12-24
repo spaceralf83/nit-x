@@ -4,20 +4,22 @@ const SESSION_STORAGE_KEY = 'nitx_auth_session_v1';
 const PENDING_OAUTH_KEY = 'nitx_pending_oauth_v1';
 const APP_CACHE_KEY = 'nitx_oauth_apps_v1';
 const OAUTH_SCOPES = 'read write follow';
+const PUSH_OAUTH_SCOPE = 'push';
 
-function getAppCacheKey(instanceUrl: string, redirectUri: string): string {
-  return `${instanceUrl}|${redirectUri}`;
+function getAppCacheKey(instanceUrl: string, redirectUri: string, scopes: string): string {
+  return `${instanceUrl}|${redirectUri}|${scopes}`;
 }
 
 function loadCachedApp(
   instanceUrl: string,
   redirectUri: string,
+  scopes: string,
 ): OAuthAppRegistration | null {
   try {
     const raw = localStorage.getItem(APP_CACHE_KEY);
     if (!raw) return null;
     const map = JSON.parse(raw) as Record<string, OAuthAppRegistration>;
-    return map[getAppCacheKey(instanceUrl, redirectUri)] || null;
+    return map[getAppCacheKey(instanceUrl, redirectUri, scopes)] || null;
   } catch {
     return null;
   }
@@ -26,24 +28,25 @@ function loadCachedApp(
 function saveCachedApp(
   instanceUrl: string,
   redirectUri: string,
+  scopes: string,
   app: OAuthAppRegistration,
 ): void {
   try {
     const raw = localStorage.getItem(APP_CACHE_KEY);
     const map = raw ? (JSON.parse(raw) as Record<string, OAuthAppRegistration>) : {};
-    map[getAppCacheKey(instanceUrl, redirectUri)] = app;
+    map[getAppCacheKey(instanceUrl, redirectUri, scopes)] = app;
     localStorage.setItem(APP_CACHE_KEY, JSON.stringify(map));
   } catch {
     // Non-fatal
   }
 }
 
-function clearCachedApp(instanceUrl: string, redirectUri: string): void {
+function clearCachedApp(instanceUrl: string, redirectUri: string, scopes: string): void {
   try {
     const raw = localStorage.getItem(APP_CACHE_KEY);
     if (!raw) return;
     const map = JSON.parse(raw) as Record<string, OAuthAppRegistration>;
-    delete map[getAppCacheKey(instanceUrl, redirectUri)];
+    delete map[getAppCacheKey(instanceUrl, redirectUri, scopes)];
     localStorage.setItem(APP_CACHE_KEY, JSON.stringify(map));
   } catch {
     // Non-fatal
@@ -58,6 +61,8 @@ export interface PendingOAuthState {
   state: string;
   codeVerifier: string;
   isOob?: boolean;
+  scopes?: string;
+  vapidPublicKey?: string;
 }
 
 export function normalizeInstanceUrl(raw: string): string {
@@ -108,8 +113,9 @@ export function getDefaultRedirectUri(): string {
 export async function registerOAuthApp(
   instanceUrl: string,
   redirectUri: string,
+  scopes = OAUTH_SCOPES,
 ): Promise<OAuthAppRegistration> {
-  const cached = loadCachedApp(instanceUrl, redirectUri);
+  const cached = loadCachedApp(instanceUrl, redirectUri, scopes);
   if (cached?.client_id && cached?.client_secret) {
     return cached;
   }
@@ -123,7 +129,7 @@ export async function registerOAuthApp(
     body: JSON.stringify({
       client_name: 'nit-x',
       redirect_uris: redirectUri,
-      scopes: OAUTH_SCOPES,
+      scopes,
       website: window.location.origin,
     }),
   });
@@ -146,8 +152,27 @@ export async function registerOAuthApp(
   if (!data.client_id || !data.client_secret) {
     throw new Error('Server hat keine gültige client_id / client_secret zurückgegeben.');
   }
-  saveCachedApp(instanceUrl, redirectUri, data);
+  saveCachedApp(instanceUrl, redirectUri, scopes, data);
   return data;
+}
+
+async function getVapidPublicKey(instanceUrl: string): Promise<string | undefined> {
+  for (const path of ['/api/v2/instance', '/api/v1/instance']) {
+    try {
+      const response = await fetch(`${instanceUrl}${path}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) continue;
+      const data = (await response.json()) as {
+        configuration?: { vapid?: { public_key?: string } };
+      };
+      const publicKey = data.configuration?.vapid?.public_key;
+      if (publicKey) return publicKey;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
 }
 
 export async function beginOAuthFlow(
@@ -158,7 +183,23 @@ export async function beginOAuthFlow(
   const isOob = Boolean(options?.useOob);
   const redirectUri = isOob ? 'urn:ietf:wg:oauth:2.0:oob' : getDefaultRedirectUri();
 
-  const app = await registerOAuthApp(instanceUrl, redirectUri);
+  let vapidPublicKey = await getVapidPublicKey(instanceUrl);
+  let scopes = vapidPublicKey
+    ? `${OAUTH_SCOPES} ${PUSH_OAUTH_SCOPE}`
+    : OAUTH_SCOPES;
+  let app = await registerOAuthApp(instanceUrl, redirectUri, scopes);
+  const appVapidKey = app.vapid_key;
+  if (!vapidPublicKey && appVapidKey) {
+    const pushScopes = `${OAUTH_SCOPES} ${PUSH_OAUTH_SCOPE}`;
+    const pushApp = await registerOAuthApp(instanceUrl, redirectUri, pushScopes).catch(
+      () => null,
+    );
+    if (pushApp) {
+      app = pushApp;
+      scopes = pushScopes;
+      vapidPublicKey = appVapidKey;
+    }
+  }
   const state = generateRandomString(24);
   const codeVerifier = generateRandomString(48);
   const codeChallenge = await generatePkceChallenge(codeVerifier);
@@ -171,6 +212,8 @@ export async function beginOAuthFlow(
     state,
     codeVerifier: codeChallenge ? codeVerifier : '',
     isOob,
+    scopes,
+    vapidPublicKey,
   };
 
   localStorage.setItem(PENDING_OAUTH_KEY, JSON.stringify(pending));
@@ -179,7 +222,7 @@ export async function beginOAuthFlow(
     client_id: app.client_id,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: OAUTH_SCOPES,
+    scope: scopes,
     state,
   });
 
@@ -220,13 +263,14 @@ export async function exchangeCodeForSession(
   }
 
   // GoToSocial (fosite) and Mastodon (doorkeeper) both accept application/x-www-form-urlencoded
+  const scopes = pending.scopes || OAUTH_SCOPES;
   const form = new URLSearchParams({
     grant_type: 'authorization_code',
     code: code.trim(),
     client_id: pending.clientId,
     client_secret: pending.clientSecret,
     redirect_uri: pending.redirectUri,
-    scope: OAUTH_SCOPES,
+    scope: scopes,
   });
 
   if (pending.codeVerifier) {
@@ -245,7 +289,7 @@ export async function exchangeCodeForSession(
   if (!tokenRes.ok) {
     const errText = await tokenRes.text().catch(() => '');
     if (tokenRes.status === 401 || errText.includes('invalid_client')) {
-      clearCachedApp(pending.instanceUrl, pending.redirectUri);
+      clearCachedApp(pending.instanceUrl, pending.redirectUri, scopes);
     }
     if (tokenRes.status === 429) {
       throw new Error(
@@ -255,7 +299,7 @@ export async function exchangeCodeForSession(
     throw new Error(`Token-Austausch fehlgeschlagen (${tokenRes.status}): ${errText}`);
   }
 
-  const tokenData = (await tokenRes.json()) as { access_token?: string };
+  const tokenData = (await tokenRes.json()) as { access_token?: string; scope?: string };
   if (!tokenData.access_token) {
     throw new Error('Server hat kein access_token zurückgegeben.');
   }
@@ -280,6 +324,8 @@ export async function exchangeCodeForSession(
     clientSecret: pending.clientSecret,
     account,
     isDemo: false,
+    scopes: tokenData.scope || scopes,
+    vapidPublicKey: pending.vapidPublicKey,
   };
 
   saveSession(session);

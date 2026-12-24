@@ -12,6 +12,8 @@ import type {
   StatusContext,
   StatusTag,
   UpdateProfilePayload,
+  WebPushSubscription,
+  WebPushSubscriptionInput,
 } from '../types/mastodon';
 import { rankSimilarHashtags } from '../utils/hashtags';
 import type { FediverseClient } from './client';
@@ -447,6 +449,18 @@ export class DemoClient implements FediverseClient {
       list = list.filter((n) => types.includes(n.type));
     }
     return { items: structuredClone(list), nextMaxId: null };
+  }
+
+  getPushSubscription(): Promise<WebPushSubscription | null> {
+    return Promise.resolve(null);
+  }
+
+  subscribeToPush(_subscription: WebPushSubscriptionInput): Promise<WebPushSubscription> {
+    return Promise.reject(new Error('Push-Benachrichtigungen sind im Demo-Modus nicht verfügbar.'));
+  }
+
+  unsubscribeFromPush(): Promise<void> {
+    return Promise.resolve();
   }
 
   async search(
