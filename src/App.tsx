@@ -43,6 +43,12 @@ import type {
 } from './types/mastodon';
 import { getDisplayName } from './utils/format';
 import { extractHashtagsFromStatuses } from './utils/hashtags';
+import {
+  countUnreadNotifications,
+  getNotificationReadKey,
+  loadLastReadNotificationId,
+  saveLastReadNotificationId,
+} from './utils/notifications';
 
 type ThemeMode = 'dark' | 'dim' | 'light';
 
@@ -80,6 +86,7 @@ export function App() {
   });
 
   const [session, setSession] = useState<AuthSession | null>(() => loadSession());
+  const notificationReadKey = getNotificationReadKey(session);
   const [isExchangingCallback, setIsExchangingCallback] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -98,7 +105,13 @@ export function App() {
 
   // Notifications state
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const unreadNotifCount = useMemo(() => {
+    if (currentRoute.view === 'notifications') return 0;
+    return countUnreadNotifications(
+      notifications,
+      loadLastReadNotificationId(notificationReadKey),
+    );
+  }, [currentRoute.view, notifications, notificationReadKey]);
   const [notifNextMaxId, setNotifNextMaxId] = useState<string | null>(null);
   const [notifLoading, setNotifLoading] = useState(false);
   const [notifLoadingMore, setNotifLoadingMore] = useState(false);
@@ -313,10 +326,17 @@ export function App() {
     }
   }, [client, loadHomeTimeline, loadNotifications]);
 
+  useEffect(() => {
+    if (currentRoute.view !== 'notifications' || !notificationReadKey) return;
+    const latestNotificationId = notifications[0]?.id;
+    if (!latestNotificationId) return;
+    if (latestNotificationId === loadLastReadNotificationId(notificationReadKey)) return;
+    saveLastReadNotificationId(notificationReadKey, latestNotificationId);
+  }, [currentRoute.view, notifications, notificationReadKey]);
+
   // Keep refs in sync for gentle background polling without recreating intervals
   const latestHomeIdRef = useRef<string | undefined>(undefined);
   const latestNotifIdRef = useRef<string | undefined>(undefined);
-  const currentViewRef = useRef<Route['view']>(currentRoute.view);
   const lastPollAtRef = useRef<number>(0);
 
   useEffect(() => {
@@ -326,10 +346,6 @@ export function App() {
   useEffect(() => {
     latestNotifIdRef.current = notifications[0]?.id;
   }, [notifications]);
-
-  useEffect(() => {
-    currentViewRef.current = currentRoute.view;
-  }, [currentRoute.view]);
 
   // Tab-aware background polling (every 60s, paused when tab is hidden)
   useEffect(() => {
@@ -346,7 +362,6 @@ export function App() {
 
       const sinceHomeId = latestHomeIdRef.current;
       const sinceNotifId = latestNotifIdRef.current;
-      if (!sinceHomeId && !sinceNotifId) return;
 
       inFlight = true;
       lastPollAtRef.current = Date.now();
@@ -355,9 +370,7 @@ export function App() {
           sinceHomeId
             ? client.getHomeTimeline(undefined, 20, sinceHomeId)
             : Promise.resolve(null),
-          sinceNotifId
-            ? client.getNotifications(undefined, undefined, 25, sinceNotifId)
-            : Promise.resolve(null),
+          client.getNotifications(undefined, undefined, 25, sinceNotifId),
         ]);
 
         if (cancelled) return;
@@ -380,9 +393,6 @@ export function App() {
           setNotifications((prevNotifs) => {
             const existingIds = new Set(prevNotifs.map((n) => n.id));
             const uniqueFresh = freshNotifs.filter((n) => !existingIds.has(n.id));
-            if (uniqueFresh.length > 0 && currentViewRef.current !== 'notifications') {
-              setUnreadNotifCount((c) => c + uniqueFresh.length);
-            }
             return uniqueFresh.length > 0 ? [...uniqueFresh, ...prevNotifs] : prevNotifs;
           });
         }
@@ -749,7 +759,6 @@ export function App() {
     setHomeStatuses([]);
     setPendingHomeStatuses([]);
     setNotifications([]);
-    setUnreadNotifCount(0);
     setBookmarks([]);
     setBookmarksNextMaxId(null);
     setRelationships({});
@@ -825,10 +834,10 @@ export function App() {
               type="button"
               className={`nav-item ${currentRoute.view === 'notifications' ? 'active' : ''}`}
               onClick={() => {
-                setUnreadNotifCount(0);
                 navigateRoot({ view: 'notifications' });
                 void loadNotifications();
               }}
+              aria-label={`Mitteilungen${unreadNotifCount > 0 ? `, ${unreadNotifCount} neu` : ''}`}
             >
               <span className="nav-icon-wrap">
                 <Bell
@@ -836,7 +845,7 @@ export function App() {
                   strokeWidth={currentRoute.view === 'notifications' ? 2.5 : 1.9}
                 />
                 {unreadNotifCount > 0 && currentRoute.view !== 'notifications' && (
-                  <span className="nav-unread-badge">
+                  <span className="nav-unread-badge" aria-hidden="true">
                     {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
                   </span>
                 )}
@@ -1159,16 +1168,15 @@ export function App() {
           type="button"
           className={`mobile-nav-btn ${currentRoute.view === 'notifications' ? 'active' : ''}`}
           onClick={() => {
-            setUnreadNotifCount(0);
             navigateRoot({ view: 'notifications' });
             void loadNotifications();
           }}
-          aria-label="Mitteilungen"
+          aria-label={`Mitteilungen${unreadNotifCount > 0 ? `, ${unreadNotifCount} neu` : ''}`}
         >
           <span className="nav-icon-wrap">
             <Bell size={24} />
             {unreadNotifCount > 0 && currentRoute.view !== 'notifications' && (
-              <span className="nav-unread-badge">
+              <span className="nav-unread-badge" aria-hidden="true">
                 {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
               </span>
             )}
