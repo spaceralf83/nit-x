@@ -53,6 +53,16 @@ export default defineConfig({
       workbox: {
         importScripts: ['/push-sw.js'],
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globIgnores: ['bergamot/**'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/bergamot\//,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'nit-x-bergamot-engine-v1',
+            },
+          },
+        ],
         navigateFallback: '/index.html',
         cleanupOutdatedCaches: true,
         clientsClaim: true,

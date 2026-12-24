@@ -140,6 +140,7 @@ export function ThreadView({
       ))}
 
       <StatusCard
+        key={focalStatus.id}
         status={focalStatus}
         currentUserId={currentUser.id}
         focal

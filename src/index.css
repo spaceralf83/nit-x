@@ -1147,6 +1147,48 @@ select {
   font-size: 0.9em;
 }
 
+.status-translation-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 4px;
+}
+
+.status-translate-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: -8px;
+  padding: 6px 8px;
+  border-radius: 9999px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 0.15s ease;
+}
+
+.status-translate-button:hover {
+  background: var(--accent-soft);
+}
+
+.status-translate-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.status-translation-meta {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.status-translation-error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .custom-emoji {
   height: 1.2em;
   width: 1.2em;
