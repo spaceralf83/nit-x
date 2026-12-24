@@ -109,3 +109,20 @@ server {
 }
 ```
 
+## Lizenzen und Drittkomponenten
+
+nit-x steht unter der [MIT-Lizenz](LICENSE). Eingebundene Drittkomponenten bleiben unter ihren eigenen Lizenzen. Die für den Produktions-Build relevanten Hinweise stehen in [THIRD_PARTY_NOTICES.md](public/THIRD_PARTY_NOTICES.md); die vollständigen Lizenztexte liegen in [`public/licenses/`](public/licenses/).
+
+Vite kopiert beide beim Build unverändert nach `dist/`. Bei einem Deployment entsprechend der obigen Anleitung bleiben die Hinweise deshalb unter `/THIRD_PARTY_NOTICES.md` und die Lizenztexte unter `/licenses/` abrufbar. Das HTML verweist zusätzlich über `rel="license"` auf die Notice.
+
+Die Notice deckt aktuell folgende ausgelieferte Komponenten ab:
+
+- React, React DOM und Scheduler (MIT),
+- DOMPurify (für die Distribution wird die Alternative Apache-2.0 der dualen Lizenz Apache-2.0/MPL-2.0 gewählt) sowie die darin gebündelte Regenerator Runtime (MIT),
+- Lucide React (ISC, einschließlich der darin genannten Feather-Icons unter MIT),
+- das Vite-Modulepreload-Polyfill (MIT),
+- vite-plugin-pwa und die verwendeten Workbox-Module (MIT),
+- Inter (SIL OFL 1.1), derzeit extern über Google Fonts eingebunden.
+
+Bei Aktualisierungen von Abhängigkeiten müssen die Versionen in der Notice und die beigelegten Lizenztexte anhand von `package-lock.json` und den installierten Paketen überprüft werden. Reine Build-Abhängigkeiten sind gesondert in der Notice erwähnt; bei ihrer separaten Weitergabe gelten ihre eigenen Lizenz- und Attribution-Pflichten. Wird Inter später selbst gehostet, muss die SIL OFL 1.1 einschließlich Copyright-Hinweis mit der Schrift verteilt werden.
+
