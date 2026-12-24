@@ -1537,6 +1537,55 @@ select {
   color: var(--text-primary);
 }
 
+.push-settings {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-hover-subtle);
+}
+
+.push-settings.active {
+  background: var(--accent-soft);
+}
+
+.push-settings-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.push-settings.active .push-settings-icon {
+  color: var(--accent);
+}
+
+.push-settings-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.push-settings-copy strong {
+  font-size: 14px;
+}
+
+.push-settings-copy span {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.push-settings-copy .push-settings-error {
+  color: var(--danger);
+}
+
+.push-settings > button {
+  flex-shrink: 0;
+}
+
 /* ===========================
    Notification Item
    =========================== */

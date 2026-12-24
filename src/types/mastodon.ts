@@ -124,6 +124,22 @@ export interface Notification {
   status?: Status | null;
 }
 
+export interface WebPushSubscriptionInput {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+}
+
+export interface WebPushSubscription {
+  id: string | number;
+  endpoint: string;
+  standard?: boolean;
+  server_key: string;
+  alerts?: Record<string, boolean>;
+}
+
 export interface Relationship {
   id: string;
   following: boolean;
@@ -153,6 +169,7 @@ export interface InstanceInfo {
   description?: string;
   version?: string;
   maxCharacters: number;
+  vapidPublicKey?: string;
 }
 
 export interface CreateStatusPayload {
@@ -184,6 +201,8 @@ export interface AuthSession {
   clientSecret: string;
   account: Account;
   isDemo?: boolean;
+  scopes?: string;
+  vapidPublicKey?: string;
 }
 
 export interface OAuthAppRegistration {
@@ -192,4 +211,5 @@ export interface OAuthAppRegistration {
   client_id: string;
   client_secret: string;
   redirect_uri?: string;
+  vapid_key?: string;
 }

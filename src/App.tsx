@@ -61,6 +61,13 @@ type Route =
   | { view: 'follows'; account: Account; tab: FollowListTab }
   | { view: 'thread'; status: Status };
 
+function getInitialRoute(): Route {
+  const params = new URLSearchParams(window.location.search);
+  return params.get('view') === 'notifications'
+    ? { view: 'notifications' }
+    : { view: 'home' };
+}
+
 const THEME_STORAGE_KEY = 'nitx_theme_v1';
 
 function patchStatusInList(
@@ -90,7 +97,7 @@ export function App() {
   const [isExchangingCallback, setIsExchangingCallback] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [routeStack, setRouteStack] = useState<Route[]>([{ view: 'home' }]);
+  const [routeStack, setRouteStack] = useState<Route[]>(() => [getInitialRoute()]);
   const currentRoute = routeStack[routeStack.length - 1];
 
   const [instanceInfo, setInstanceInfo] = useState<InstanceInfo | null>(null);
@@ -196,6 +203,13 @@ export function App() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('view')) return;
+    url.searchParams.delete('view');
+    window.history.replaceState({}, document.title, `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
   const sessionInstanceUrl = session?.instanceUrl;
@@ -1006,7 +1020,11 @@ export function App() {
 
         {currentRoute.view === 'notifications' && (
           <NotificationsView
+            client={client}
             currentUser={currentUser}
+            vapidPublicKey={instanceInfo?.vapidPublicKey || session.vapidPublicKey}
+            scopes={session.scopes}
+            onReauthenticate={() => void handleLogout()}
             notifications={notifications}
             loading={notifLoading}
             loadingMore={notifLoadingMore}

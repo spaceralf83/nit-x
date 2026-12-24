@@ -12,6 +12,8 @@ import type {
   StatusContext,
   StatusTag,
   UpdateProfilePayload,
+  WebPushSubscription,
+  WebPushSubscriptionInput,
 } from '../types/mastodon';
 
 export interface FediverseClient {
@@ -31,6 +33,9 @@ export interface FediverseClient {
     limit?: number,
     sinceId?: string,
   ): Promise<PageResult<Notification>>;
+  getPushSubscription(): Promise<WebPushSubscription | null>;
+  subscribeToPush(subscription: WebPushSubscriptionInput): Promise<WebPushSubscription>;
+  unsubscribeFromPush(): Promise<void>;
   search(
     query: string,
     type?: 'accounts' | 'statuses' | 'hashtags',
@@ -58,6 +63,16 @@ export interface FediverseClient {
   getStatus(id: string): Promise<Status>;
   getStatusContext(id: string): Promise<StatusContext>;
   deleteStatus(id: string): Promise<void>;
+}
+
+export class MastodonApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'MastodonApiError';
+    this.status = status;
+  }
 }
 
 function parseNextMaxId(linkHeader: string | null, items: { id: string }[], limit: number): string | null {
@@ -108,14 +123,15 @@ export class MastodonClient implements FediverseClient {
       } catch {
         detail = await response.text().catch(() => '');
       }
-      throw new Error(detail || `API-Fehler (${response.status})`);
+      throw new MastodonApiError(detail || `API-Fehler (${response.status})`, response.status);
     }
 
     if (response.status === 204) {
       return { data: undefined as T, response };
     }
 
-    const data = (await response.json()) as T;
+    const text = await response.text();
+    const data = (text ? JSON.parse(text) : undefined) as T;
     return { data, response };
   }
 
@@ -156,7 +172,10 @@ export class MastodonClient implements FediverseClient {
         title?: string;
         description?: string;
         version?: string;
-        configuration?: { statuses?: { max_characters?: number } };
+        configuration?: {
+          statuses?: { max_characters?: number };
+          vapid?: { public_key?: string };
+        };
       }>('/api/v2/instance');
       return {
         domain: data.domain || domain,
@@ -164,6 +183,7 @@ export class MastodonClient implements FediverseClient {
         description: data.description,
         version: data.version,
         maxCharacters: data.configuration?.statuses?.max_characters || 500,
+        vapidPublicKey: data.configuration?.vapid?.public_key,
       };
     } catch {
       // Fallback for GoToSocial / older Mastodon versions exposing v1
@@ -174,7 +194,10 @@ export class MastodonClient implements FediverseClient {
           short_description?: string;
           version?: string;
           max_toot_chars?: number;
-          configuration?: { statuses?: { max_characters?: number } };
+          configuration?: {
+            statuses?: { max_characters?: number };
+            vapid?: { public_key?: string };
+          };
         }>('/api/v1/instance');
         return {
           domain: data.uri || domain,
@@ -183,6 +206,7 @@ export class MastodonClient implements FediverseClient {
           version: data.version,
           maxCharacters:
             data.configuration?.statuses?.max_characters || data.max_toot_chars || 500,
+          vapidPublicKey: data.configuration?.vapid?.public_key,
         };
       } catch {
         return { domain, title: domain, maxCharacters: 500 };
@@ -228,6 +252,50 @@ export class MastodonClient implements FediverseClient {
       items: data,
       nextMaxId: parseNextMaxId(response.headers.get('Link'), data, limit),
     };
+  }
+
+  async getPushSubscription(): Promise<WebPushSubscription | null> {
+    try {
+      const { data } = await this.request<WebPushSubscription>('/api/v1/push/subscription');
+      return data;
+    } catch (error) {
+      if (error instanceof MastodonApiError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async subscribeToPush(
+    subscription: WebPushSubscriptionInput,
+  ): Promise<WebPushSubscription> {
+    const body = new URLSearchParams();
+    body.set('subscription[endpoint]', subscription.endpoint);
+    body.set('subscription[keys][p256dh]', subscription.keys.p256dh);
+    body.set('subscription[keys][auth]', subscription.keys.auth);
+    for (const alert of [
+      'mention',
+      'status',
+      'reblog',
+      'follow',
+      'follow_request',
+      'favourite',
+      'poll',
+      'update',
+    ]) {
+      body.set(`data[alerts][${alert}]`, 'true');
+    }
+    body.set('data[policy]', 'all');
+    const { data } = await this.request<WebPushSubscription>('/api/v1/push/subscription', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    return data;
+  }
+
+  async unsubscribeFromPush(): Promise<void> {
+    await this.request<Record<string, never>>('/api/v1/push/subscription', {
+      method: 'DELETE',
+    });
   }
 
   async search(
