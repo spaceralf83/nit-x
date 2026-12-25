@@ -9,6 +9,8 @@ Ein Mastodon- / GoToSocial-Client in React + TypeScript, der sich an die Optik v
   - Optionaler manueller OOB-Code-Flow (`urn:ietf:wg:oauth:2.0:oob`) für lokale Tests.
   - Integrierter **Demo-Modus** zum sofortigen Ausprobieren ohne Server.
 - **Home-Timeline** mit Inline-Composer, Boost-Anzeige, Content-Warning-Toggle, Medien-Grid und Paginierung.
+- **Trending-Timeline** mit aggregierten Hashtag-Trends aus bis zu vier selbst verwalteten Mastodon-Instanzen und klickbarer Top-5-Karte in der Desktop-Spalte.
+- **Zentrale Einstellungen** für Farbschema, Trending-Instanzen, PWA-Installation und Push-Benachrichtigungen.
 - **Notifications-Timeline** mit Tabs (*Alle* & *Erwähnungen*) für Likes, Boosts, Follows und Mentions.
 - **Native Push-Benachrichtigungen** für installierte PWAs über Web Push, inklusive Direktöffnung der Mitteilungen.
 - **Suche & Follow/Unfollow**: Live-Suche nach lokalen und Remote-Accounts (`@user@server`, `resolve=true`) sowie Beiträgen mit direktem Folgen/Entfolgen.
@@ -49,9 +51,17 @@ Unter unterstützten fremdsprachigen Beiträgen erscheint **„Beitrag übersetz
 
 Engine, Registry und Lizenzhinweise liegen unter `public/bergamot/`. Das Löschen von Website-Daten im Browser entfernt auch die zwischengespeicherten Sprachdateien.
 
+## Trending
+
+Die Trending-Timeline ruft `/api/v1/trends` direkt bei den konfigurierten Mastodon-Instanzen auf. Drei große Instanzen sind voreingestellt; unter **Einstellungen → Trending** lassen sich insgesamt bis zu vier Instanzen hinzufügen oder entfernen. Die Auswahl wird lokal im Browser gespeichert.
+
+Hashtags werden ohne Berücksichtigung der Groß-/Kleinschreibung zusammengeführt und nach der summierten Zahl der gemeldeten Beiträge aus den jeweiligen Trend-Zeiträumen sortiert. Eine einzelne Instanz kann ausfallen, ohne die Ergebnisse der anderen zu blockieren. Da sich Instanzen und ihre Nutzergruppen überschneiden, sind die Summen keine eindeutige Fediverse-weite Reichweite. Für die direkten Browser-Abfragen muss die jeweilige Instanz den öffentlichen Endpoint per CORS freigeben.
+
+In der Desktop-Ansicht zeigt die Karte unter den Serverinformationen die fünf nutzungsstärksten Hashtags. Ein Klick auf einen Trend öffnet die Beitragssuche für dieses Hashtag.
+
 ## Push-Benachrichtigungen
 
-Push-Benachrichtigungen werden in der Mitteilungsansicht aktiviert und benötigen HTTPS, einen Browser mit Web-Push-Unterstützung sowie einen Server mit VAPID-Schlüssel und `/api/v1/push/subscription`. Der OAuth-Login fragt den zusätzlichen Scope `push` nur an, wenn der Server einen VAPID-Schlüssel publiziert.
+Push-Benachrichtigungen werden unter **Einstellungen → App & Benachrichtigungen** aktiviert und benötigen HTTPS, einen Browser mit Web-Push-Unterstützung sowie einen Server mit VAPID-Schlüssel und `/api/v1/push/subscription`. Der OAuth-Login fragt den zusätzlichen Scope `push` nur an, wenn der Server einen VAPID-Schlüssel publiziert.
 
 Nach einem Update auf eine Version mit Push-Unterstützung ist eine einmalige erneute Anmeldung nötig, damit bestehende Zugriffstoken den neuen Scope erhalten. Der Demo-Modus unterstützt keine echten Push-Nachrichten.
 

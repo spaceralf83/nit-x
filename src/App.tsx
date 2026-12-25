@@ -2,15 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   Bell,
   Bookmark,
-  Download,
   Feather,
   Home,
   LogOut,
   Search,
+  Settings,
+  TrendingUp,
   User,
 } from 'lucide-react';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import { usePwaUpdate } from './hooks/usePwaUpdate';
+import { useTrending } from './hooks/useTrending';
 import { MastodonClient, type FediverseClient } from './api/client';
 import { createDemoSession, DemoClient } from './api/mockClient';
 import {
@@ -30,7 +32,9 @@ import { NotificationsView } from './components/NotificationsView';
 import { ProfileView } from './components/ProfileView';
 import { RightSidebar } from './components/RightSidebar';
 import { SearchView } from './components/SearchView';
+import { SettingsView, type ThemeMode } from './components/SettingsView';
 import { ThreadView } from './components/ThreadView';
+import { TrendingView } from './components/TrendingView';
 import type {
   Account,
   AuthSession,
@@ -44,17 +48,21 @@ import type {
 import { getDisplayName } from './utils/format';
 import { extractHashtagsFromStatuses } from './utils/hashtags';
 import {
+  loadTrendInstances,
+  saveTrendInstances,
+} from './utils/trendInstances';
+import {
   countUnreadNotifications,
   getNotificationReadKey,
   loadLastReadNotificationId,
   saveLastReadNotificationId,
 } from './utils/notifications';
 
-type ThemeMode = 'dark' | 'dim' | 'light';
-
 type Route =
   | { view: 'home' }
   | { view: 'notifications' }
+  | { view: 'trending' }
+  | { view: 'settings' }
   | { view: 'bookmarks' }
   | { view: 'search'; query: string }
   | { view: 'profile'; account: Account }
@@ -68,8 +76,9 @@ interface ScrollPosition {
 
 function getInitialRoute(): Route {
   const params = new URLSearchParams(window.location.search);
-  return params.get('view') === 'notifications'
-    ? { view: 'notifications' }
+  const view = params.get('view');
+  return view === 'notifications' || view === 'trending' || view === 'settings'
+    ? { view }
     : { view: 'home' };
 }
 
@@ -109,6 +118,11 @@ export function App() {
   const pendingScrollRef = useRef<ScrollPosition | 'top' | null>(null);
 
   const [instanceInfo, setInstanceInfo] = useState<InstanceInfo | null>(null);
+  const [trendInstances, setTrendInstances] = useState<string[]>(loadTrendInstances);
+  const handleTrendInstancesChange = useCallback((instances: string[]) => {
+    setTrendInstances(instances);
+    saveTrendInstances(instances);
+  }, []);
 
   // Home timeline state
   const [homeStatuses, setHomeStatuses] = useState<Status[]>([]);
@@ -156,8 +170,15 @@ export function App() {
     }, 2800);
   }, []);
 
-  const { canInstall, promptInstall } = usePwaInstall();
+  const { canInstall, isInstalled, promptInstall } = usePwaInstall();
   const { updateReady, applyUpdate } = usePwaUpdate();
+  const {
+    trends: trendingTopics,
+    errors: trendingErrors,
+    loading: trendingLoading,
+    fetchedAt: trendingFetchedAt,
+    refresh: refreshTrending,
+  } = useTrending(trendInstances, Boolean(session));
 
   // Apply theme to <html> and sync PWA theme-color
   useEffect(() => {
@@ -878,6 +899,21 @@ export function App() {
             </button>
 
             <button
+              id="nav-trending"
+              type="button"
+              className={`nav-item ${currentRoute.view === 'trending' ? 'active' : ''}`}
+              onClick={() => navigateRoot({ view: 'trending' })}
+            >
+              <span className="nav-icon-wrap">
+                <TrendingUp
+                  size={24}
+                  strokeWidth={currentRoute.view === 'trending' ? 2.5 : 1.9}
+                />
+              </span>
+              <span className="nav-label">Trending</span>
+            </button>
+
+            <button
               id="nav-notifications"
               type="button"
               className={`nav-item ${currentRoute.view === 'notifications' ? 'active' : ''}`}
@@ -943,6 +979,21 @@ export function App() {
               </span>
               <span className="nav-label">Profil</span>
             </button>
+
+            <button
+              id="nav-settings"
+              type="button"
+              className={`nav-item ${currentRoute.view === 'settings' ? 'active' : ''}`}
+              onClick={() => navigateRoot({ view: 'settings' })}
+            >
+              <span className="nav-icon-wrap">
+                <Settings
+                  size={24}
+                  strokeWidth={currentRoute.view === 'settings' ? 2.5 : 1.9}
+                />
+              </span>
+              <span className="nav-label">Einstellungen</span>
+            </button>
           </nav>
 
           <button
@@ -962,32 +1013,6 @@ export function App() {
         </div>
 
         <div className="sidebar-footer">
-          {canInstall && (
-            <button
-              id="pwa-install-btn"
-              type="button"
-              className="btn-outline"
-              style={{ width: '90%' }}
-              onClick={() => void promptInstall()}
-            >
-              <Download size={16} />
-              <span className="nav-label">App installieren</span>
-            </button>
-          )}
-
-          <div className="theme-switcher" role="group" aria-label="Farbschema">
-            {(['dark', 'dim', 'light'] as ThemeMode[]).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                className={`theme-chip ${theme === mode ? 'active' : ''}`}
-                onClick={() => setTheme(mode)}
-              >
-                {mode === 'dark' ? 'Schwarz' : mode === 'dim' ? 'Dim' : 'Hell'}
-              </button>
-            ))}
-          </div>
-
           <div className="account-pill">
             <button
               type="button"
@@ -1052,13 +1077,41 @@ export function App() {
           />
         )}
 
-        {currentRoute.view === 'notifications' && (
-          <NotificationsView
+        {currentRoute.view === 'trending' && (
+          <TrendingView
+            instances={trendInstances}
+            trends={trendingTopics}
+            errors={trendingErrors}
+            loading={trendingLoading}
+            fetchedAt={trendingFetchedAt}
+            onRefresh={() => void refreshTrending()}
+            onSelectTrend={(name) =>
+              navigateRoot({ view: 'search', query: `#${name}` })
+            }
+            onOpenSettings={() => navigateRoot({ view: 'settings' })}
+          />
+        )}
+
+        {currentRoute.view === 'settings' && (
+          <SettingsView
             client={client}
-            currentUser={currentUser}
             vapidPublicKey={instanceInfo?.vapidPublicKey || session.vapidPublicKey}
             scopes={session.scopes}
             onReauthenticate={() => void handleLogout()}
+            theme={theme}
+            onThemeChange={setTheme}
+            trendInstances={trendInstances}
+            onTrendInstancesChange={handleTrendInstancesChange}
+            canInstall={canInstall}
+            isInstalled={isInstalled}
+            onPromptInstall={promptInstall}
+            onShowToast={showToast}
+          />
+        )}
+
+        {currentRoute.view === 'notifications' && (
+          <NotificationsView
+            currentUser={currentUser}
             notifications={notifications}
             loading={notifLoading}
             loadingMore={notifLoadingMore}
@@ -1196,6 +1249,12 @@ export function App() {
         onToggleFollow={handleToggleFollow}
         onSelectAccount={(acc) => pushRoute({ view: 'profile', account: acc })}
         onOpenFullSearch={(query) => navigateRoot({ view: 'search', query })}
+        trends={trendingTopics}
+        trendsLoading={trendingLoading}
+        hasTrendInstances={trendInstances.length > 0}
+        onSelectTrend={(name) => navigateRoot({ view: 'search', query: `#${name}` })}
+        onOpenTrending={() => navigateRoot({ view: 'trending' })}
+        onOpenSettings={() => navigateRoot({ view: 'settings' })}
       />
 
       {/* Mobile Bottom Navigation */}
@@ -1215,6 +1274,14 @@ export function App() {
           aria-label="Suchen"
         >
           <Search size={24} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${currentRoute.view === 'trending' ? 'active' : ''}`}
+          onClick={() => navigateRoot({ view: 'trending' })}
+          aria-label="Trending"
+        >
+          <TrendingUp size={24} />
         </button>
         <button
           type="button"
@@ -1256,6 +1323,14 @@ export function App() {
           aria-label="Profil"
         >
           <User size={24} />
+        </button>
+        <button
+          type="button"
+          className={`mobile-nav-btn ${currentRoute.view === 'settings' ? 'active' : ''}`}
+          onClick={() => navigateRoot({ view: 'settings' })}
+          aria-label="Einstellungen"
+        >
+          <Settings size={24} />
         </button>
       </nav>
 

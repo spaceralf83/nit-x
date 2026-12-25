@@ -35,7 +35,9 @@ export function SearchView({
   onSelectAccount,
 }: SearchViewProps) {
   const [query, setQuery] = useState(initialQuery);
-  const [tab, setTab] = useState<'accounts' | 'statuses'>('accounts');
+  const [tab, setTab] = useState<'accounts' | 'statuses'>(
+    initialQuery.trim().startsWith('#') ? 'statuses' : 'accounts',
+  );
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [statuses, setStatuses] = useState<Status[]>([]);
   const [loading, setLoading] = useState(false);
@@ -44,6 +46,7 @@ export function SearchView({
 
   useEffect(() => {
     setQuery(initialQuery);
+    setTab(initialQuery.trim().startsWith('#') ? 'statuses' : 'accounts');
   }, [initialQuery]);
 
   useEffect(() => {

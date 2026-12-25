@@ -8,18 +8,12 @@ import {
   Repeat2,
   UserPlus,
 } from 'lucide-react';
-import type { FediverseClient } from '../api/client';
 import type { Account, Notification, Status } from '../types/mastodon';
 import { formatRelativeTime, getDisplayName, stripHtml } from '../utils/format';
-import { PushNotificationSettings } from './PushNotificationSettings';
 import { StatusCard } from './StatusCard';
 
 interface NotificationsViewProps {
-  client: FediverseClient;
   currentUser: Account;
-  vapidPublicKey?: string;
-  scopes?: string;
-  onReauthenticate: () => void;
   notifications: Notification[];
   loading: boolean;
   loadingMore: boolean;
@@ -36,11 +30,7 @@ interface NotificationsViewProps {
 }
 
 export function NotificationsView({
-  client,
   currentUser,
-  vapidPublicKey,
-  scopes,
-  onReauthenticate,
   notifications,
   loading,
   loadingMore,
@@ -142,13 +132,6 @@ export function NotificationsView({
           </button>
         </div>
       </header>
-
-      <PushNotificationSettings
-        client={client}
-        vapidPublicKey={vapidPublicKey}
-        scopes={scopes}
-        onReauthenticate={onReauthenticate}
-      />
 
       {error && (
         <div style={{ padding: 16 }}>
