@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Bookmark,
@@ -61,6 +61,11 @@ type Route =
   | { view: 'follows'; account: Account; tab: FollowListTab }
   | { view: 'thread'; status: Status };
 
+interface ScrollPosition {
+  windowY: number;
+  centerTop: number;
+}
+
 function getInitialRoute(): Route {
   const params = new URLSearchParams(window.location.search);
   return params.get('view') === 'notifications'
@@ -100,6 +105,8 @@ export function App() {
   const [routeStack, setRouteStack] = useState<Route[]>(() => [getInitialRoute()]);
   const currentRoute = routeStack[routeStack.length - 1];
   const centerColumnRef = useRef<HTMLElement | null>(null);
+  const scrollPositionsRef = useRef(new WeakMap<Route, ScrollPosition>());
+  const pendingScrollRef = useRef<ScrollPosition | 'top' | null>(null);
 
   const [instanceInfo, setInstanceInfo] = useState<InstanceInfo | null>(null);
 
@@ -228,30 +235,45 @@ export function App() {
   }, [sessionInstanceUrl, sessionAccessToken, sessionIsDemo]);
 
   // Navigation helpers
-  const scrollToTop = useCallback(() => {
-    window.scrollTo({ top: 0 });
-    centerColumnRef.current?.scrollTo({ top: 0 });
+  const scrollToPosition = useCallback((position: ScrollPosition) => {
+    window.scrollTo({ top: position.windowY });
+    centerColumnRef.current?.scrollTo({ top: position.centerTop });
   }, []);
 
-  const navigateRoot = useCallback(
-    (next: Route) => {
-      setRouteStack([next]);
-      scrollToTop();
-    },
-    [scrollToTop],
-  );
+  useLayoutEffect(() => {
+    const pendingScroll = pendingScrollRef.current;
+    if (!pendingScroll) return;
+    pendingScrollRef.current = null;
+    scrollToPosition(
+      pendingScroll === 'top' ? { windowY: 0, centerTop: 0 } : pendingScroll,
+    );
+  }, [currentRoute, scrollToPosition]);
+
+  const navigateRoot = useCallback((next: Route) => {
+    pendingScrollRef.current = 'top';
+    setRouteStack([next]);
+  }, []);
 
   const pushRoute = useCallback(
     (next: Route) => {
+      scrollPositionsRef.current.set(currentRoute, {
+        windowY: window.scrollY,
+        centerTop: centerColumnRef.current?.scrollTop ?? 0,
+      });
+      pendingScrollRef.current = 'top';
       setRouteStack((prev) => [...prev, next]);
-      scrollToTop();
     },
-    [scrollToTop],
+    [currentRoute],
   );
 
   const goBack = useCallback(() => {
+    const previousRoute =
+      routeStack.length > 1 ? routeStack[routeStack.length - 2] : null;
+    pendingScrollRef.current = previousRoute
+      ? scrollPositionsRef.current.get(previousRoute) ?? 'top'
+      : 'top';
     setRouteStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : [{ view: 'home' }]));
-  }, []);
+  }, [routeStack]);
 
   // Data loaders
   const loadHomeTimeline = useCallback(async () => {
