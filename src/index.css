@@ -2484,6 +2484,16 @@ select {
 }
 
 @media (max-width: 640px) {
+  .app-shell {
+    position: relative;
+    flex-direction: column;
+    justify-content: flex-start;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
   .left-sidebar {
     display: none;
   }
@@ -2493,17 +2503,27 @@ select {
   }
 
   .center-column {
+    display: block;
+    flex: 1 1 auto;
+    width: 100%;
+    max-width: none;
+    min-height: 0;
     border-left: none;
     border-right: none;
     padding-bottom: 72px;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   .mobile-nav {
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 56px;
+    position: relative;
+    flex: 0 0 auto;
+    width: 100%;
+    height: calc(56px + env(safe-area-inset-bottom));
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
     z-index: 30;
     background: var(--bg-primary);
     border-top: 1px solid var(--border-color);
@@ -2513,13 +2533,17 @@ select {
   }
 
   .mobile-nav-btn {
-    width: 48px;
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    max-width: 72px;
     height: 48px;
     border-radius: 9999px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     color: var(--text-secondary);
+    touch-action: manipulation;
   }
 
   .mobile-nav-btn.active {
@@ -2527,9 +2551,9 @@ select {
   }
 
   .mobile-fab {
-    position: fixed;
-    right: 18px;
-    bottom: 74px;
+    position: absolute;
+    right: calc(18px + env(safe-area-inset-right));
+    bottom: calc(74px + env(safe-area-inset-bottom));
     z-index: 31;
     width: 54px;
     height: 54px;
@@ -2540,6 +2564,25 @@ select {
     align-items: center;
     justify-content: center;
     box-shadow: 0 6px 18px rgba(29, 155, 240, 0.4);
+    touch-action: manipulation;
+  }
+
+  .toast {
+    position: absolute;
+    right: 88px;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    left: 16px;
+    transform: none;
+    text-align: center;
+  }
+
+  .update-banner {
+    position: absolute;
+    top: calc(12px + env(safe-area-inset-top));
+    right: 12px;
+    bottom: auto;
+    left: 12px;
+    justify-content: space-between;
   }
 
   .login-page {

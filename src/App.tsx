@@ -99,6 +99,7 @@ export function App() {
 
   const [routeStack, setRouteStack] = useState<Route[]>(() => [getInitialRoute()]);
   const currentRoute = routeStack[routeStack.length - 1];
+  const centerColumnRef = useRef<HTMLElement | null>(null);
 
   const [instanceInfo, setInstanceInfo] = useState<InstanceInfo | null>(null);
 
@@ -227,15 +228,26 @@ export function App() {
   }, [sessionInstanceUrl, sessionAccessToken, sessionIsDemo]);
 
   // Navigation helpers
-  const navigateRoot = useCallback((next: Route) => {
-    setRouteStack([next]);
+  const scrollToTop = useCallback(() => {
     window.scrollTo({ top: 0 });
+    centerColumnRef.current?.scrollTo({ top: 0 });
   }, []);
 
-  const pushRoute = useCallback((next: Route) => {
-    setRouteStack((prev) => [...prev, next]);
-    window.scrollTo({ top: 0 });
-  }, []);
+  const navigateRoot = useCallback(
+    (next: Route) => {
+      setRouteStack([next]);
+      scrollToTop();
+    },
+    [scrollToTop],
+  );
+
+  const pushRoute = useCallback(
+    (next: Route) => {
+      setRouteStack((prev) => [...prev, next]);
+      scrollToTop();
+    },
+    [scrollToTop],
+  );
 
   const goBack = useCallback(() => {
     setRouteStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : [{ view: 'home' }]));
@@ -986,7 +998,7 @@ export function App() {
       </aside>
 
       {/* Center Column */}
-      <main className="center-column">
+      <main ref={centerColumnRef} className="center-column">
         {currentRoute.view === 'home' && (
           <HomeView
             client={client}
