@@ -43,21 +43,24 @@ export function PushNotificationSettings({
     scopes,
   });
 
-  if (client.isDemo) return null;
-
   const enabled = status === 'enabled';
   const needsReauthentication = status === 'reauthentication';
   const unavailable = status === 'unsupported' || status === 'denied';
 
   return (
-    <section className={`push-settings ${enabled ? 'active' : ''}`} aria-label="Push-Benachrichtigungen">
-      <div className="push-settings-icon" aria-hidden="true">
+    <section
+      className={`push-settings settings-row ${enabled ? 'active' : ''}`}
+      aria-label="Benachrichtigungen aktivieren"
+    >
+      <div className="push-settings-icon settings-row-icon" aria-hidden="true">
         {enabled ? <BellRing size={20} /> : <Bell size={20} />}
       </div>
-      <div className="push-settings-copy">
-        <strong>Push-Benachrichtigungen</strong>
+      <div className="push-settings-copy settings-row-copy">
+        <strong>Benachrichtigungen aktivieren</strong>
         <span className={error ? 'push-settings-error' : ''} role={error ? 'alert' : 'status'}>
-          {error || getStatusText(status)}
+          {client.isDemo
+            ? 'Push-Benachrichtigungen sind im Demo-Modus nicht verfügbar.'
+            : error || getStatusText(status)}
         </span>
       </div>
       {!unavailable && (

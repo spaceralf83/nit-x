@@ -1,7 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Search, X } from 'lucide-react';
+import { ChevronRight, Search, TrendingUp, X } from 'lucide-react';
 import type { FediverseClient } from '../api/client';
+import type { AggregatedTrend } from '../api/trends';
 import type { Account, InstanceInfo, Relationship } from '../types/mastodon';
+import { formatCount } from '../utils/format';
+import { getTrendInstanceHost } from '../utils/trendInstances';
 import { AccountRow } from './AccountRow';
 
 interface RightSidebarProps {
@@ -13,6 +16,12 @@ interface RightSidebarProps {
   onToggleFollow: (accountId: string, currentlyFollowing: boolean) => Promise<void>;
   onSelectAccount: (account: Account) => void;
   onOpenFullSearch: (query: string) => void;
+  trends: AggregatedTrend[];
+  trendsLoading: boolean;
+  hasTrendInstances: boolean;
+  onSelectTrend: (name: string) => void;
+  onOpenTrending: () => void;
+  onOpenSettings: () => void;
 }
 
 export function RightSidebar({
@@ -24,6 +33,12 @@ export function RightSidebar({
   onToggleFollow,
   onSelectAccount,
   onOpenFullSearch,
+  trends,
+  trendsLoading,
+  hasTrendInstances,
+  onSelectTrend,
+  onOpenTrending,
+  onOpenSettings,
 }: RightSidebarProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Account[]>([]);
@@ -69,7 +84,7 @@ export function RightSidebar({
   }
 
   return (
-    <aside className="right-sidebar" aria-label="Suche und Server-Informationen">
+    <aside className="right-sidebar" aria-label="Suche, Server-Informationen und Trending">
       <form onSubmit={handleSubmit}>
         <div className="search-box">
           <Search size={17} className="search-box-icon" />
@@ -159,6 +174,60 @@ export function RightSidebar({
             </span>
           </div>
         </div>
+      </div>
+
+      <div className="sidebar-card trending-sidebar-card">
+        <div className="sidebar-card-title-row">
+          <h2 className="sidebar-card-title">Trending</h2>
+          <TrendingUp size={18} aria-hidden="true" />
+        </div>
+        {trendsLoading && trends.length === 0 ? (
+          <div className="loading-center trending-sidebar-loading">
+            <span className="spinner" />
+          </div>
+        ) : trends.length === 0 ? (
+          <div className="sidebar-card-body trending-sidebar-empty">
+            <p>
+              {hasTrendInstances
+                ? 'Die ausgewählten Instanzen liefern gerade keine Trends.'
+                : 'Wähle Instanzen aus, um gemeinsame Hashtag-Trends zu sehen.'}
+            </p>
+            {!hasTrendInstances && (
+              <button type="button" onClick={onOpenSettings}>
+                Instanzen auswählen
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="trending-sidebar-list">
+            {trends.slice(0, 5).map((trend, index) => (
+              <button
+                type="button"
+                className="trending-sidebar-item"
+                key={trend.name.toLowerCase()}
+                title={trend.sources
+                  .map((source) => getTrendInstanceHost(source.instanceUrl))
+                  .join(', ')}
+                onClick={() => onSelectTrend(trend.name)}
+              >
+                <span className="trending-sidebar-copy">
+                  <strong>#{trend.name}</strong>
+                  <span>
+                    {formatCount(trend.uses) || '0'} Beiträge · {trend.sources.length}{' '}
+                    {trend.sources.length === 1 ? 'Instanz' : 'Instanzen'}
+                  </span>
+                </span>
+                <span className="trending-sidebar-rank" aria-hidden="true">
+                  {index + 1}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+        <button type="button" className="sidebar-card-footer" onClick={onOpenTrending}>
+          Alle Trending-Themen
+          <ChevronRight size={15} aria-hidden="true" />
+        </button>
       </div>
 
       <div className="sidebar-card">
