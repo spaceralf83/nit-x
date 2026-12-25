@@ -21,7 +21,7 @@ self.addEventListener('push', (event) => {
       typeof payload.body === 'string' && payload.body.trim()
         ? payload.body
         : 'Öffne nit-x, um die neue Mitteilung zu lesen.',
-    icon: typeof payload.icon === 'string' ? payload.icon : '/pwa-192x192.png',
+    icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
     tag: notificationId === undefined ? `nitx-${Date.now()}` : String(notificationId),
     data: { url: '/?view=notifications' },
