@@ -2438,6 +2438,12 @@ select {
 /* ===========================
    Responsive Breakpoints
    =========================== */
+@media (min-width: 821px) {
+  .sidebar-post-btn {
+    display: none;
+  }
+}
+
 @media (max-width: 1120px) {
   .right-sidebar {
     display: none;
